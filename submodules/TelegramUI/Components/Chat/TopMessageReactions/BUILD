@@ -14,6 +14,7 @@ swift_library(
         "//submodules/TelegramCore",
         "//submodules/AccountContext",
         "//submodules/ReactionSelectionNode",
+        "//submodules/TelegramUIPreferences",
     ],
     visibility = [
         "//visibility:public",

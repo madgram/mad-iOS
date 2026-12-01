@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 import CompanionRenderer
 
-public struct CompanionLook: Codable, Equatable {
+public struct MadCompanionLook: Codable, Equatable {
     public struct Component: Codable, Equatable {
         public var kind: Int
         public var socket: String
@@ -13,7 +13,7 @@ public struct CompanionLook: Codable, Equatable {
     public var presetFiles: [String: String]
     public var components: [Component]
 
-    public static let `default` = CompanionLook(presetId: nil, presetFiles: [:], components: [])
+    public static let `default` = MadCompanionLook(presetId: nil, presetFiles: [:], components: [])
 }
 
 public final class CompanionLookStore {
@@ -21,7 +21,7 @@ public final class CompanionLookStore {
     public static let didChangeNotification = Notification.Name("MadgramCompanionLookDidChange")
 
     private let key = "madgram.companion.look.v1"
-    public private(set) var current: CompanionLook
+    public private(set) var current: MadCompanionLook
 
     public let directory: URL
 
@@ -29,14 +29,14 @@ public final class CompanionLookStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
         self.directory = base.appendingPathComponent("madgram-companion", isDirectory: true)
         try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
-        if let data = UserDefaults.standard.data(forKey: self.key), let look = try? JSONDecoder().decode(CompanionLook.self, from: data) {
+        if let data = UserDefaults.standard.data(forKey: self.key), let look = try? JSONDecoder().decode(MadCompanionLook.self, from: data) {
             self.current = look
         } else {
             self.current = .default
         }
     }
 
-    private func store(_ look: CompanionLook) {
+    private func store(_ look: MadCompanionLook) {
         guard look != self.current else {
             return
         }
@@ -88,7 +88,7 @@ public final class CompanionLookStore {
                 stored[name] = fileName
             }
         }
-        self.store(CompanionLook(presetId: presetId == "classic" ? nil : presetId, presetFiles: presetId == "classic" ? [:] : stored, components: []))
+        self.store(MadCompanionLook(presetId: presetId == "classic" ? nil : presetId, presetFiles: presetId == "classic" ? [:] : stored, components: []))
     }
 
     public func setComponent(kind: CompanionComponentKind, socket: String, url: URL?, name: String?) {
@@ -101,7 +101,7 @@ public final class CompanionLookStore {
             }
         }
         look.components.removeAll(where: { $0.kind == kind.rawValue && $0.socket == socket })
-        look.components.append(CompanionLook.Component(kind: kind.rawValue, socket: socket, fileName: fileName))
+        look.components.append(MadCompanionLook.Component(kind: kind.rawValue, socket: socket, fileName: fileName))
         self.store(look)
     }
 

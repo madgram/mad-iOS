@@ -145,7 +145,54 @@ final class MadAccountsController: MadLinksTableController {
         sections.append(MadLinksTableSection(header: nil, footer: self.strings.info, rows: [.action(title: self.strings.add, destructive: false, centered: false, accessory: .chevron, action: { [weak self] in
             self?.openAdd()
         })]))
+        sections.append(MadLinksTableSection(header: nil, footer: nil, rows: [
+            .action(title: self.strings.privacyPolicy, destructive: false, centered: false, accessory: .external, action: { [weak self] in
+                self?.openUrl(MadLinksConfig.baseUrl.appendingPathComponent("privacy").absoluteString)
+            }),
+            .action(title: self.strings.termsOfUse, destructive: false, centered: false, accessory: .external, action: { [weak self] in
+                self?.openUrl(MadLinksConfig.baseUrl.appendingPathComponent("terms").absoluteString)
+            })
+        ]))
+        sections.append(MadLinksTableSection(header: nil, footer: self.strings.deleteAllInfo, rows: [.action(title: self.strings.deleteAll, destructive: true, centered: true, accessory: .none, action: { [weak self] in
+            self?.confirmDeleteAll()
+        })]))
         return sections
+    }
+
+    private func confirmDeleteAll() {
+        let alert = textAlertController(context: self.context, title: nil, text: self.strings.deleteAllConfirm, actions: [
+            TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {}),
+            TextAlertAction(type: .destructiveAction, title: self.strings.deleteAllAction, action: { [weak self] in
+                self?.deleteAll()
+            })
+        ])
+        self.present(alert, in: .window(.root))
+    }
+
+    private func deleteAll() {
+        guard !self.isLoading else {
+            return
+        }
+        self.isLoading = true
+        self.reloadSections()
+        Task { @MainActor [weak self] in
+            guard let self else {
+                return
+            }
+            do {
+                try await self.api.deleteAllData()
+                self.isLoading = false
+                let navigationController = self.navigationController as? NavigationController
+                _ = navigationController?.popViewController(animated: true)
+                if let top = navigationController?.viewControllers.last as? ViewController {
+                    MadLinksUI.toast(top, context: self.context, text: self.strings.deleteAllDone)
+                }
+            } catch {
+                self.isLoading = false
+                self.reloadSections()
+                self.toast(MadLinksUI.errorText(error, strings: self.strings))
+            }
+        }
     }
 
     override func canMove(indexPath: IndexPath) -> Bool {
@@ -304,6 +351,23 @@ final class MadAccountDetailController: MadLinksTableController {
         sections.append(MadLinksTableSection(header: nil, footer: self.strings.showInProfileInfo, rows: [.toggle(title: self.strings.showInProfile, value: self.account.visible, enabled: !self.isBusy, update: { [weak self] value in
             self?.setVisible(value)
         })]))
+        if self.account.activitySupported {
+            let isGames = MadLinksPlatformInfo.category(self.account.platform) == .games
+            if self.account.activityReconnect {
+                sections.append(MadLinksTableSection(header: nil, footer: self.strings.activityReconnectInfo, rows: [.action(title: self.strings.activityReconnect, destructive: false, centered: false, accessory: .none, action: { [weak self] in
+                    guard let self, !self.isBusy, !self.connector.isConnecting else {
+                        return
+                    }
+                    Task { @MainActor [weak self] in
+                        await self?.reconnect()
+                    }
+                })]))
+            } else {
+                sections.append(MadLinksTableSection(header: nil, footer: isGames ? self.strings.activityGamesInfo : self.strings.activityMusicInfo, rows: [.toggle(title: isGames ? self.strings.activityGames : self.strings.activityMusic, value: self.account.activity, enabled: !self.isBusy, update: { [weak self] value in
+                    self?.setActivity(value)
+                })]))
+            }
+        }
         if self.account.platform == "domain" {
             let current = self.account.icon
             sections.append(MadLinksTableSection(header: self.strings.iconSection, footer: self.strings.iconFaviconInfo, rows: [
@@ -367,6 +431,29 @@ final class MadAccountDetailController: MadLinksTableController {
                 self.account = previous
                 self.updated(previous)
                 self.reloadSections()
+            }
+        }
+    }
+
+    private func setActivity(_ value: Bool) {
+        let previous = self.account
+        guard previous.activity != value, !self.isBusy else {
+            return
+        }
+        self.apply(previous.withActivity(value))
+        let id = previous.id
+        let context = self.context
+        Task { @MainActor [weak self] in
+            guard let self else {
+                return
+            }
+            do {
+                try await self.api.updateAccount(id: id, activity: value)
+                MadLinksActivityCache.shared.invalidate(accountPeerId: context.account.peerId, peerId: context.account.peerId)
+                MadLinksActivityCache.shared.load(context: context, peerId: context.account.peerId)
+            } catch {
+                self.toast(MadLinksUI.errorText(error, strings: self.strings))
+                self.apply(previous)
             }
         }
     }

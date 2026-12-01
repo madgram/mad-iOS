@@ -23,6 +23,20 @@ func tabBarAccessibleItemIds<Id: Hashable>(ids: [Id], selectedId: Id?, isSearchA
     return ids.filter { $0 == selectedId }
 }
 
+/// A tapped item shows as selected at once, before its tab becomes current (the tab controller waits for the tab to be
+/// ready). That override gives way when the owner's selection changes, to the tapped item or to another (a selected
+/// tab was hidden), and when the item leaves the bar: kept, it holds the lens on a tab that is not current, or where
+/// no item is.
+func tabBarRetainedOverrideSelectedId<Id: Hashable>(override: Id?, previousSelectedId: Id?, selectedId: Id?, ids: [Id]) -> Id? {
+    guard let override else {
+        return nil
+    }
+    if previousSelectedId != selectedId || !ids.contains(override) {
+        return nil
+    }
+    return override
+}
+
 private final class CloseAccessibilityElement: UIAccessibilityElement {
     var activate: (() -> Void)?
     
@@ -332,10 +346,10 @@ private final class TabBarBadgeView: UIView {
     }
 
     /// The badge's size for `text`.
-    func update(text: String, isDark: Bool) -> CGSize {
+    func update(text: String, isDark: Bool, color: UIColor? = nil) -> CGSize {
         self.label.text = text
         // UIKit's systemRed, resolved for light and dark.
-        self.backgroundColor = isDark ? UIColor(red: 1.0, green: 66.0 / 255.0, blue: 69.0 / 255.0, alpha: 1.0) : UIColor(red: 1.0, green: 56.0 / 255.0, blue: 60.0 / 255.0, alpha: 1.0)
+        self.backgroundColor = color ?? (isDark ? UIColor(red: 1.0, green: 66.0 / 255.0, blue: 69.0 / 255.0, alpha: 1.0) : UIColor(red: 1.0, green: 56.0 / 255.0, blue: 60.0 / 255.0, alpha: 1.0))
 
         let labelSize = self.label.sizeThatFits(CGSize(width: 1000.0, height: 1000.0))
         let labelWidth = ceilToScreenPixels(labelSize.width)
@@ -927,6 +941,7 @@ public final class TabBarComponent: Component {
             let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.25)
             let _ = alphaTransition
 
+            self.overrideSelectedItemId = tabBarRetainedOverrideSelectedId(override: self.overrideSelectedItemId, previousSelectedId: previousComponent?.selectedId, selectedId: component.selectedId, ids: component.items.map { $0.id })
             self.component = component
             self.state = state
             
@@ -1375,6 +1390,7 @@ private final class ItemComponent: Component {
 
             let title: String
             let badgeValue: String?
+            var badgeColor: UIColor?
 
             // Compact items have no title, so the icon is centered; the badge moves with it.
             var badgeOffsetY: CGFloat = 0.0
@@ -1401,6 +1417,7 @@ private final class ItemComponent: Component {
             case let .tabBarItem(tabBarItem):
                 title = tabBarItem.title ?? " "
                 badgeValue = tabBarItem.badgeValue
+                badgeColor = tabBarItem.badgeColor
 
                 if let animationName = tabBarItem.animationName {
                     if let imageIcon = self.imageIcon {
@@ -1607,7 +1624,7 @@ private final class ItemComponent: Component {
                     self.badge = badge
                     self.contextContainerView.contentView.addSubview(badge)
                 }
-                let badgeSize = badge.update(text: badgeText, isDark: component.theme.overallDarkAppearance)
+                let badgeSize = badge.update(text: badgeText, isDark: component.theme.overallDarkAppearance, color: badgeColor)
                 // `_UIBarBadgeView` hangs 5pt into the icon's right edge, 2pt below the item's top.
                 let badgeFrame = CGRect(origin: CGPoint(x: iconMaxX - 5.0, y: 2.0 + badgeOffsetY), size: badgeSize)
                 badgeTransition.setFrame(view: badge, frame: badgeFrame)

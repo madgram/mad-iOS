@@ -24,6 +24,8 @@ final class FullscreenControlsComponent: Component {
     /// False beside a side strip (iPhone Duo), where the owner draws the back/close button in the strip and the row
     /// keeps only the minimize and more buttons.
     let showsBackButton: Bool
+    let domain: String?
+    let domainLongPressed: (() -> Void)?
     let backPressed: () -> Void
     let minimizePressed: () -> Void
     let morePressed: (ASDisplayNode, ContextGesture?) -> Void
@@ -38,6 +40,8 @@ final class FullscreenControlsComponent: Component {
         statusBarStyle: StatusBarStyle,
         hasBack: Bool,
         showsBackButton: Bool = true,
+        domain: String? = nil,
+        domainLongPressed: (() -> Void)? = nil,
         backPressed: @escaping () -> Void,
         minimizePressed: @escaping () -> Void,
         morePressed: @escaping (ASDisplayNode, ContextGesture?) -> Void
@@ -51,6 +55,8 @@ final class FullscreenControlsComponent: Component {
         self.statusBarStyle = statusBarStyle
         self.hasBack = hasBack
         self.showsBackButton = showsBackButton
+        self.domain = domain
+        self.domainLongPressed = domainLongPressed
         self.backPressed = backPressed
         self.minimizePressed = minimizePressed
         self.morePressed = morePressed
@@ -81,12 +87,17 @@ final class FullscreenControlsComponent: Component {
         if lhs.showsBackButton != rhs.showsBackButton {
             return false
         }
+        if lhs.domain != rhs.domain {
+            return false
+        }
         return true
     }
 
     final class View: UIView {
         private let leftBackgroundView: BlurredBackgroundView
         private let rightBackgroundView: BlurredBackgroundView
+        private let domainBackgroundView: BlurredBackgroundView
+        private let domainLabel = ComponentView<Empty>()
         
         private let closeIcon = ComponentView<Empty>()
         private let leftButton = HighlightTrackingButton()
@@ -108,8 +119,14 @@ final class FullscreenControlsComponent: Component {
         override init(frame: CGRect) {
             self.leftBackgroundView = BlurredBackgroundView(color: nil)
             self.rightBackgroundView = BlurredBackgroundView(color: nil)
+            self.domainBackgroundView = BlurredBackgroundView(color: nil)
             
             super.init(frame: frame)
+            
+            self.domainBackgroundView.clipsToBounds = true
+            self.domainBackgroundView.isHidden = true
+            self.domainBackgroundView.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(self.domainLongPressGesture(_:))))
+            self.addSubview(self.domainBackgroundView)
             
             self.titleClippingView.clipsToBounds = true
             self.titleClippingView.isUserInteractionEnabled = false
@@ -162,6 +179,12 @@ final class FullscreenControlsComponent: Component {
             self.timer?.invalidate()
         }
         
+        @objc private func domainLongPressGesture(_ recognizer: UILongPressGestureRecognizer) {
+            if recognizer.state == .began {
+                self.component?.domainLongPressed?()
+            }
+        }
+
         @objc private func closePressed() {
             guard let component = self.component else {
                 return
@@ -411,6 +434,36 @@ final class FullscreenControlsComponent: Component {
             self.titleClippingView.isHidden = !component.showsBackButton
             self.closeIcon.view?.isHidden = !component.showsBackButton
             
+            if let domain = component.domain, !domain.isEmpty {
+                let domainMinX = (component.showsBackButton ? sideInset + component.insets.left + leftBackgroundSize.width + additionalLeftWidth : sideInset + component.insets.left) + 8.0
+                let domainMaxX = rightBackgroundFrame.minX - 8.0
+                let domainInset: CGFloat = 10.0
+                let domainSize = self.domainLabel.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: domain, font: Font.with(size: 12.0, design: .round, weight: .semibold), textColor: textColor)), truncationType: .middle, maximumNumberOfLines: 1)),
+                    environment: {},
+                    containerSize: CGSize(width: max(1.0, domainMaxX - domainMinX - domainInset * 2.0), height: leftBackgroundSize.height)
+                )
+                let domainBackgroundWidth = domainSize.width + domainInset * 2.0
+                let domainX = min(max(domainMinX, floorToScreenPixels((availableSize.width - domainBackgroundWidth) / 2.0)), domainMaxX - domainBackgroundWidth)
+                let domainBackgroundFrame = CGRect(x: domainX, y: 0.0, width: domainBackgroundWidth, height: leftBackgroundSize.height)
+                self.domainBackgroundView.isHidden = domainMaxX - domainMinX < 60.0
+                self.domainBackgroundView.updateColor(color: backgroundColor, transition: transition.containedViewLayoutTransition)
+                self.domainBackgroundView.update(size: domainBackgroundFrame.size, cornerRadius: domainBackgroundFrame.height / 2.0, transition: transition.containedViewLayoutTransition)
+                transition.setFrame(view: self.domainBackgroundView, frame: domainBackgroundFrame)
+                if let view = self.domainLabel.view {
+                    if view.superview == nil {
+                        view.isUserInteractionEnabled = false
+                        self.addSubview(view)
+                    }
+                    view.isHidden = self.domainBackgroundView.isHidden
+                    transition.setFrame(view: view, frame: CGRect(origin: CGPoint(x: domainBackgroundFrame.minX + domainInset, y: floorToScreenPixels((leftBackgroundSize.height - domainSize.height) / 2.0)), size: domainSize))
+                }
+            } else {
+                self.domainBackgroundView.isHidden = true
+                self.domainLabel.view?.isHidden = true
+            }
+
             if isFirstTime {
                 let timer = Timer(timeInterval: 2.5, target: self, selector: #selector(self.timerEvent), userInfo: nil, repeats: false)
                 self.timer = timer

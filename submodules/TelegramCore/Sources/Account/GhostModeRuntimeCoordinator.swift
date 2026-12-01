@@ -2,6 +2,58 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 
+public enum GhostModePresenceHold {
+    private static let value = ValuePromise<Bool>(false, ignoreRepeated: true)
+
+    public static func set(_ isHeld: Bool) {
+        self.value.set(isHeld)
+    }
+
+    static var signal: Signal<Bool, NoError> {
+        return self.value.get()
+    }
+}
+
+public enum GhostModeVisiblePresence {
+    public struct State: Equatable {
+        public let isHidden: Bool
+        public let isVisiblyOnline: Bool
+        public let lastVisibleOnline: Int32?
+    }
+
+    private static let lock = NSLock()
+    private static var states: [Int64: State] = [:]
+
+    private static func key(_ accountPeerId: PeerId) -> String {
+        return "mad.ghost.lastVisibleOnline.\(accountPeerId.toInt64())"
+    }
+
+    public static func state(accountPeerId: PeerId) -> State? {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        return self.states[accountPeerId.toInt64()]
+    }
+
+    static func update(accountPeerId: PeerId, isHidden: Bool, isVisiblyOnline: Bool) {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        let id = accountPeerId.toInt64()
+        let defaults = UserDefaults.standard
+        var lastVisibleOnline: Int32? = defaults.object(forKey: self.key(accountPeerId)) as? Int32
+        let previous = self.states[id]
+        if isVisiblyOnline || previous?.isVisiblyOnline == true {
+            let now = Int32(Date().timeIntervalSince1970)
+            lastVisibleOnline = now
+            defaults.set(now, forKey: self.key(accountPeerId))
+        }
+        self.states[id] = State(isHidden: isHidden, isVisiblyOnline: isVisiblyOnline, lastVisibleOnline: lastVisibleOnline)
+    }
+}
+
 final class GhostModeRuntimeCoordinator {
     private let queue = Queue()
     private let currentSettings = Atomic<GhostModeSettings>(value: .defaultSettings)

@@ -12,7 +12,7 @@ import Postbox
 //
 // 1: secret chats follow their associated user's contact status instead of always counting as
 //    non-contacts, so folder badges agree with the chats the folder actually lists.
-private let currentUnreadCounterTagsVersion: Int32 = 1
+private let currentUnreadCounterTagsVersion: Int32 = 2
 
 private struct UnreadCounterTagsState: Codable {
     var version: Int32

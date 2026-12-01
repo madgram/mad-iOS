@@ -51,6 +51,33 @@ final class SparseMessageListLayoutTests: XCTestCase {
         ])
     }
 
+    func testThreadListEndsWithOnePlaceholderForTheUnloadedRest() {
+        let top = self.channelMessages(801 ... 1000)
+        let base = sparseMessageListSegmentItems(peerId: self.channelId, topMessages: top, skeleton: nil)
+        XCTAssertEqual(base.totalCount, 200)
+
+        let layout = sparseMessageListThreadItems(peerId: self.channelId, layout: base, topMessages: top, totalCount: 30_000)
+        XCTAssertEqual(layout.totalCount, 30_000)
+        XCTAssertEqual(layout.items.count, 201)
+        guard case let .placeholder(id, timestamp) = layout.items.last?.content else {
+            return XCTFail()
+        }
+        XCTAssertEqual(layout.items.last?.index, 200)
+        XCTAssertEqual(id, SparseFixtures.messageId(self.channelId, 800))
+        XCTAssertEqual(timestamp, 1_000_000 + 801)
+
+        let complete = sparseMessageListThreadItems(peerId: self.channelId, layout: base, topMessages: top, totalCount: 200)
+        XCTAssertEqual(complete.totalCount, 200)
+        XCTAssertEqual(complete.items.count, 200)
+
+        let empty = sparseMessageListThreadItems(peerId: self.channelId, layout: ([], 0), topMessages: [], totalCount: 50)
+        XCTAssertEqual(empty.totalCount, 50)
+        guard case let .placeholder(emptyId, _) = empty.items.first?.content else {
+            return XCTFail()
+        }
+        XCTAssertEqual(emptyId.id, Int32.max - 1)
+    }
+
     func testSkeletonWithoutPositionsIsEmpty() {
         let skeleton = sparseMessageSkeleton(peerId: self.groupId, positions: [], totalCount: 0, includeLeadingRange: true)
         XCTAssertEqual(skeleton.items, [])

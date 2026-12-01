@@ -20,6 +20,12 @@ func mediaGridPaneLevelColumns(storedColumns: Int32?) -> Int {
     }
 }
 
+/// The legacy grid's level for a stored one. MediaGrid stores 15 for its overview level, which the legacy grid
+/// (SparseItemGrid, levels 2–12) does not have: a pane started at 15 could neither pinch nor zoom from the menu.
+func legacyGridLevelColumns(storedColumns: Int32) -> Int32 {
+    return min(12, max(2, storedColumns))
+}
+
 func mediaGridPanePreviewWidth(cellPointWidth: CGFloat) -> Int {
     if cellPointWidth <= 50.0 {
         return 64
@@ -62,6 +68,18 @@ func mediaGridPaneHoleNearest(to index: Int, sortedHoles holes: [MediaGridPaneHo
     let lower = holes[low - 1]
     let upper = holes[low]
     return index - lower.anchorIndex < upper.anchorIndex - index ? lower : upper
+}
+
+func mediaGridPaneHoleTarget(unloaded: IndexSet, sortedHoles holes: [MediaGridPaneHole], isStalled: (MediaGridPaneHole) -> Bool) -> (index: Int, hole: MediaGridPaneHole)? {
+    for index in unloaded {
+        guard let hole = mediaGridPaneHoleNearest(to: index, sortedHoles: holes) else {
+            return nil
+        }
+        if !isStalled(hole) {
+            return (index, hole)
+        }
+    }
+    return nil
 }
 
 func mediaGridPaneDateIndex(at index: Int, anchors: [(index: Int, timestamp: Int32)]) -> Int32? {

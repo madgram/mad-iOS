@@ -326,9 +326,9 @@ private final class MessageShotScreenNode: ASDisplayNode {
         let theme = presentationData.theme.withUpdated(preview: true)
         let groupedMessages = self.groupedMessages
 
+        let displayGroups = groupedMessages.map { $0.map(self.displayMessage) }
         var items: [ListViewItem] = []
-        for group in groupedMessages {
-            let displayMessages = group.map(self.displayMessage)
+        for displayMessages in displayGroups {
             items.append(self.context.sharedContext.makeChatMessagePreviewItem(
                 context: self.context,
                 messages: displayMessages,
@@ -359,7 +359,7 @@ private final class MessageShotScreenNode: ASDisplayNode {
         let contentWidth = containerSize.width
         // The bubble already leaves room for the avatar where the chat draws one (incoming messages in groups and
         // Saved Messages); elsewhere the shot's avatar needs that room added, or it lands under the bubble.
-        let itemParams: [ListViewItemLayoutParams] = groupedMessages.map { group in
+        let itemParams: [ListViewItemLayoutParams] = displayGroups.map { group in
             var leftInset: CGFloat = 0.0
             if self.options.showAvatar, let message = group.first, !self.bubbleReservesAvatarSpace(message) {
                 leftInset = 37.0

@@ -13,6 +13,20 @@ final class MediaGridPaneDecisionsTests: XCTestCase {
         XCTAssertEqual(mediaGridPaneLevelColumns(storedColumns: 15), 15)
     }
 
+    func testStoredLevelMappingForLegacyGrid() {
+        // MediaGrid stores 15 for its overview level; the legacy grid has no level 15 and could not zoom from it.
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 15), 12)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 13), 12)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 12), 12)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 5), 5)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 3), 3)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 2), 2)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 1), 2)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 0), 2)
+        // A legacy level read back by MediaGrid lands where it was.
+        XCTAssertEqual(mediaGridPaneLevelColumns(storedColumns: legacyGridLevelColumns(storedColumns: 15)), 15)
+    }
+
     func testPreviewWidths() {
         XCTAssertEqual(mediaGridPanePreviewWidths, [64, 150, 200, 280])
         XCTAssertEqual(mediaGridPanePreviewWidth(cellPointWidth: 30.0), 64)
@@ -42,6 +56,27 @@ final class MediaGridPaneDecisionsTests: XCTestCase {
         let holes = [MediaGridPaneHole(anchorIndex: 50), MediaGridPaneHole(anchorIndex: 30)]
         let hole = mediaGridPaneHoleToLoad(visible: 40 ..< 60, isLoaded: { _ in false }, holes: holes)
         XCTAssertEqual(hole?.anchorIndex, 50)
+    }
+
+    func testHoleTargetTakesFirstUnloadedWhenNothingIsStalled() {
+        let holes = [MediaGridPaneHole(anchorIndex: 10), MediaGridPaneHole(anchorIndex: 100)]
+        let target = mediaGridPaneHoleTarget(unloaded: IndexSet([12, 13, 95]), sortedHoles: holes, isStalled: { _ in false })
+        XCTAssertEqual(target?.index, 12)
+        XCTAssertEqual(target?.hole.anchorIndex, 10)
+    }
+
+    func testHoleTargetSkipsIndicesOfStalledHole() {
+        let holes = [MediaGridPaneHole(anchorIndex: 10), MediaGridPaneHole(anchorIndex: 100)]
+        let target = mediaGridPaneHoleTarget(unloaded: IndexSet([12, 13, 95, 96]), sortedHoles: holes, isStalled: { $0.anchorIndex == 10 })
+        XCTAssertEqual(target?.index, 95)
+        XCTAssertEqual(target?.hole.anchorIndex, 100)
+    }
+
+    func testHoleTargetNilWhenEveryHoleIsStalled() {
+        let holes = [MediaGridPaneHole(anchorIndex: 10), MediaGridPaneHole(anchorIndex: 100)]
+        XCTAssertNil(mediaGridPaneHoleTarget(unloaded: IndexSet([12, 95]), sortedHoles: holes, isStalled: { _ in true }))
+        XCTAssertNil(mediaGridPaneHoleTarget(unloaded: IndexSet(), sortedHoles: holes, isStalled: { _ in false }))
+        XCTAssertNil(mediaGridPaneHoleTarget(unloaded: IndexSet([12]), sortedHoles: [], isStalled: { _ in false }))
     }
 
     func testDateIndexUsesLowerAnchor() {

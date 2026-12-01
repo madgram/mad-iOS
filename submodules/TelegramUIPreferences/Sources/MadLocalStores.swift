@@ -73,6 +73,8 @@ public enum MadStores {
     public static let peerAliases = MadJSONStore<[Int64: String]>(key: "madgram.peerAliases.v1", defaultValue: [:])
     public static let lockedChats = MadJSONStore<Set<Int64>>(key: "madgram.lockedChats.v1", defaultValue: [])
     public static let presenceWatched = MadJSONStore<Set<Int64>>(key: "madgram.presenceWatched.v1", defaultValue: [])
+    public static let mutedSenders = MadJSONStore<Set<Int64>>(key: "madgram.mutedSenders.v1", defaultValue: [])
+    public static let hiddenFolders = MadJSONStore<[Int64: Set<Int32>]>(key: "madgram.hiddenFolders.v1", defaultValue: [:])
 
     public static let backupKeys: [String] = [
         "interfaceTuningSettings.v1",
@@ -85,7 +87,9 @@ public enum MadStores {
         "madgram.companion.placement.v1",
         "madgram.peerAliases.v1",
         "madgram.lockedChats.v1",
-        "madgram.presenceWatched.v1"
+        "madgram.presenceWatched.v1",
+        "madgram.mutedSenders.v1",
+        "madgram.hiddenFolders.v1"
     ]
 
     public static func alias(peerId: Int64) -> String? {
@@ -94,13 +98,55 @@ public enum MadStores {
         }
         return nil
     }
+
+    public static func setFolderHidden(_ hidden: Bool, id: Int32, accountPeerId: Int64) {
+        hiddenFolders.update { value in
+            var value = value
+            var ids = value[accountPeerId] ?? []
+            if hidden {
+                ids.insert(id)
+            } else {
+                ids.remove(id)
+            }
+            value[accountPeerId] = ids.isEmpty ? nil : ids
+            return value
+        }
+    }
+
+    public static func isMutedSender(_ authorId: Int64, in peerId: Int64) -> Bool {
+        return authorId != peerId && mutedSenders.current.contains(authorId)
+    }
+
+    @discardableResult
+    public static func toggleMutedSender(_ peerId: Int64) -> Bool {
+        var isMuted = false
+        mutedSenders.update { value in
+            var value = value
+            if value.contains(peerId) {
+                value.remove(peerId)
+            } else {
+                value.insert(peerId)
+                isMuted = true
+            }
+            return value
+        }
+        return isMuted
+    }
+}
+
+public enum MadPanicHook {
+    public static var check: ((String) -> Bool)?
+    public static var trigger: (() -> Void)?
+    public static let keepAccounts = MadJSONStore<Set<Int64>>(key: "madgram.panicKeepAccounts.v1", defaultValue: [])
 }
 
 public final class MadChatLockSession {
     public static let shared = MadChatLockSession()
+    public static let didChangeNotification = Notification.Name("MadChatLockSession.didChange")
 
     private let lock = NSLock()
     private var unlocked = Set<Int64>()
+    private var unlockedSections = Set<String>()
 
     public func isLocked(peerId: Int64) -> Bool {
         guard MadStores.lockedChats.current.contains(peerId) else {
@@ -126,6 +172,38 @@ public final class MadChatLockSession {
     public func lockAll() {
         self.lock.lock()
         self.unlocked.removeAll()
+        let hadSections = !self.unlockedSections.isEmpty
+        self.unlockedSections.removeAll()
         self.lock.unlock()
+        if hadSections {
+            NotificationCenter.default.post(name: MadChatLockSession.didChangeNotification, object: nil)
+        }
+    }
+
+    public func isSectionUnlocked(_ key: String) -> Bool {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        return self.unlockedSections.contains(key)
+    }
+
+    public func markSectionUnlocked(_ key: String) {
+        self.lock.lock()
+        self.unlockedSections.insert(key)
+        self.lock.unlock()
+        NotificationCenter.default.post(name: MadChatLockSession.didChangeNotification, object: nil)
+    }
+
+    public func signal() -> Signal<Void, NoError> {
+        return Signal { subscriber in
+            subscriber.putNext(Void())
+            let observer = NotificationCenter.default.addObserver(forName: MadChatLockSession.didChangeNotification, object: nil, queue: nil, using: { _ in
+                subscriber.putNext(Void())
+            })
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
     }
 }

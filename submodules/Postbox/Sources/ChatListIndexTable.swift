@@ -48,7 +48,7 @@ final class ChatListIndexTable: Table {
     
     private let sharedKey = ValueBoxKey(length: 8)
     
-    private var cachedPeerIndices: [PeerId: ChatListPeerInclusionIndex] = [:]
+    private let cachedPeerIndices = GenerationalCache<PeerId, ChatListPeerInclusionIndex>()
     
     private var updatedPreviousPeerCachedIndices: [PeerId: ChatListPeerInclusionIndex] = [:]
     
@@ -165,6 +165,14 @@ final class ChatListIndexTable: Table {
         return peerIds
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedPeerIndices.count
+    }
+
+    override func ageMemoryCache() {
+        self.cachedPeerIndices.age()
+    }
+
     override func clearMemoryCache() {
         self.cachedPeerIndices.removeAll()
         assert(self.updatedPreviousPeerCachedIndices.isEmpty)
@@ -267,7 +275,27 @@ final class ChatListIndexTable: Table {
             }
         }
         
-        if !self.updatedPreviousPeerCachedIndices.isEmpty || !alteredInitialPeerCombinedReadStates.isEmpty || !updatedPeerTags.isEmpty || !transactionParticipationInTotalUnreadCountUpdates.added.isEmpty || !transactionParticipationInTotalUnreadCountUpdates.removed.isEmpty || !alteredInitialPeerThreadsSummaries.isEmpty || !updatedCachedPeerData.isEmpty {
+        let updatedPeerIds = Set(updatedPeers.map { $0.1.0.id })
+        for (previous, updated) in updatedPeers {
+            for dependentPeerId in postbox.reverseAssociatedPeerTable.get(peerId: updated.0.id) {
+                if updatedPeerIds.contains(dependentPeerId) || updatedIsThreadBasedUnreadCountCalculation[dependentPeerId] != nil {
+                    continue
+                }
+                guard let dependentPeer = postbox.peerTable.get(dependentPeerId), dependentPeer.associatedPeerId == updated.0.id else {
+                    continue
+                }
+                if let cachedData = postbox.cachedPeerDataTable.get(dependentPeerId), postbox.seedConfiguration.decodeDisplayPeerAsRegularChat(cachedData) {
+                    continue
+                }
+                let wasThreadBasedUnreadCalculation = postbox.seedConfiguration.peerSummaryIsThreadBased(dependentPeer, previous?.0).value
+                let isThreadBasedUnreadCalculation = postbox.seedConfiguration.peerSummaryIsThreadBased(dependentPeer, updated.0).value
+                if wasThreadBasedUnreadCalculation != isThreadBasedUnreadCalculation {
+                    updatedIsThreadBasedUnreadCountCalculation[dependentPeerId] = isThreadBasedUnreadCalculation
+                }
+            }
+        }
+        
+        if !self.updatedPreviousPeerCachedIndices.isEmpty || !alteredInitialPeerCombinedReadStates.isEmpty || !updatedPeerTags.isEmpty || !transactionParticipationInTotalUnreadCountUpdates.added.isEmpty || !transactionParticipationInTotalUnreadCountUpdates.removed.isEmpty || !alteredInitialPeerThreadsSummaries.isEmpty || !updatedCachedPeerData.isEmpty || !updatedIsThreadBasedUnreadCountCalculation.isEmpty {
             var addedToGroupPeerIds: [PeerId: PeerGroupId] = [:]
             var removedFromGroupPeerIds: [PeerId: PeerGroupId] = [:]
             var addedToIndexPeerIds = Set<PeerId>()
@@ -719,7 +747,8 @@ final class ChatListIndexTable: Table {
             }
             
             let combinedState: CombinedPeerReadState?
-            if postbox.seedConfiguration.peerSummaryIsThreadBased(peer, peer.associatedPeerId.flatMap(postbox.peerTable.get)).value {
+            let displaysAsRegularChat = postbox.cachedPeerDataTable.get(peerId).flatMap(postbox.seedConfiguration.decodeDisplayPeerAsRegularChat) ?? false
+            if postbox.seedConfiguration.peerSummaryIsThreadBased(peer, peer.associatedPeerId.flatMap(postbox.peerTable.get)).value, !displaysAsRegularChat {
                 let count: Int32 = postbox.peerThreadsSummaryTable.get(peerId: peerId)?.effectiveUnreadCount ?? 0
                 combinedState = CombinedPeerReadState(states: [(0, .idBased(maxIncomingReadId: 0, maxOutgoingReadId: 1, maxKnownId: 0, count: count, markedUnread: false))])
             } else {
@@ -819,7 +848,8 @@ final class ChatListIndexTable: Table {
             }
             
             let combinedState: CombinedPeerReadState?
-            if postbox.seedConfiguration.peerSummaryIsThreadBased(peer, peer.associatedPeerId.flatMap(postbox.peerTable.get)).value {
+            let displaysAsRegularChat = postbox.cachedPeerDataTable.get(peerId).flatMap(postbox.seedConfiguration.decodeDisplayPeerAsRegularChat) ?? false
+            if postbox.seedConfiguration.peerSummaryIsThreadBased(peer, peer.associatedPeerId.flatMap(postbox.peerTable.get)).value, !displaysAsRegularChat {
                 let count: Int32 = postbox.peerThreadsSummaryTable.get(peerId: peerId)?.effectiveUnreadCount ?? 0
                 combinedState = CombinedPeerReadState(states: [(0, .idBased(maxIncomingReadId: 0, maxOutgoingReadId: 1, maxKnownId: 0, count: count, markedUnread: false))])
             } else {

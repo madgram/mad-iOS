@@ -3,6 +3,31 @@ import Foundation
 public struct MadgramMoreFeatureStrings {
     public let hideVoiceRecordButton: String
     public let hidePinnedMessageBar: String
+    public let chatsTabBadgeIncludesMuted: String
+    public let webSocketConnection: String
+    public let webSocketConnectionInfo: String
+    public let webSocketCloudflare: String
+    public let webSocketCloudflareInfo: String
+    public let webSocketWorker: String
+    public let webSocketWorkerNone: String
+    public let webSocketWorkerInfo: String
+    public let webSocketWorkerSheet: String
+    public let webSocketWorkerSetDomain: String
+    public let webSocketWorkerDomainHint: String
+    public let webSocketWorkerCopyCode: String
+    public let webSocketWorkerCopied: String
+    public let webSocketWorkerGuide: String
+    public let webSocketOwnDomain: String
+    public let webSocketOwnDomainHint: String
+    public let webSocketOwnDomainGuide: String
+    public let webSocketSuggestTitle: String
+    public let webSocketSuggestText: String
+    public let webSocketSuggestEnable: String
+    public let webSocketSuggestLater: String
+    public let webSocketEnabled: String
+    public let showPlatformRestricted: String
+    public let showPlatformRestrictedInfo: String
+    public let chatsTabBadgeIncludesMutedInfo: String
     public let forceViewOnceVoice: String
     public let forceViewOnceVoiceInfo: String
     public let hideGiftInputButton: String
@@ -24,6 +49,9 @@ public struct MadgramMoreFeatureStrings {
     public let hidePhoneEverywhere: String
     public let showMutualContactInHeader: String
     public let mutualContactShort: String
+    public let contactLabel: String
+    public let contactMutual: String
+    public let contactNotMutual: String
     public let showJoinDates: String
     public let showJoinDatesInfo: String
     public let youJoined: String
@@ -47,6 +75,8 @@ public struct MadgramMoreFeatureStrings {
     public let freeTranslationInfo: String
     public let freeTranscription: String
     public let freeTranscriptionInfo: String
+    public let uploadLiveActivity: String
+    public let uploadLiveActivityInfo: String
     public let cameraSection: String
     public let cameraResolution: String
     public let cameraFrameRate: String
@@ -57,6 +87,17 @@ public struct MadgramMoreFeatureStrings {
     public let roundVideoQualityMax: String
     public let roundVideoUltraWide: String
     public let roundVideoUltraWideInfo: String
+    public let roundVideoMuted: String
+    public let newProfileScreen: String
+    public let newProfileScreenInfo: String
+    public let archiveTopChats: String
+    public let archiveTopChatsHeader: String
+    public let archiveTopChatsInfo: String
+    public let archiveTopChatsEmpty: String
+    public let archiveTopChatsCount: (Int, Int) -> String
+    public let roundVideoMutedInfo: String
+    public let roundVideoMutedOn: String
+    public let roundVideoMutedOff: String
     public let localName: String
     public let localNamePlaceholder: String
     public let localNameInfo: String
@@ -69,6 +110,9 @@ public struct MadgramMoreFeatureStrings {
     public let lockedChats: String
     public let lockedChatsEmpty: String
     public let lockedChatPreview: String
+    public let lockedSectionPreview: String
+    public let lockedSecretChatTitle: String
+    public let appIconTitles: [String: String]
     public let localPassword: String
     public let localPasswordInfo: String
     public let localPasswordSet: String
@@ -164,7 +208,10 @@ public struct MadgramMoreFeatureStrings {
     public let phoneOthers: String
     public let phoneMine: String
     public let linksSection: String
+    public let ghostShortcutEnter: String
+    public let ghostShortcutExit: String
     public let accounts: MadAccountsStrings
+    public let pack: MadgramPackFeatureStrings
 
     public init(languageCode: String) {
         func t(_ ru: String, _ en: String) -> String {
@@ -174,6 +221,31 @@ public struct MadgramMoreFeatureStrings {
 
         self.hideVoiceRecordButton = t("Скрыть кнопку записи", "Hide record button")
         self.hidePinnedMessageBar = t("Скрыть плашку закрепа", "Hide pinned message bar")
+        self.showPlatformRestricted = t("Не скрывать то, что закрыто только для iOS", "Don't hide iOS-only restrictions")
+        self.showPlatformRestrictedInfo = t("Открывает каналы, ботов и сообщения, которые телеграм прячет только в iOS-приложениях из-за правил App Store («недоступен на вашем устройстве»). Ограничения для всех платформ и по закону остаются.", "Opens channels, bots and messages that Telegram hides only in iOS apps because of App Store rules (\"unavailable on your device\"). Restrictions for all platforms and legal ones stay.")
+        self.webSocketConnection = t("Подключение через WebSocket", "Connect via WebSocket")
+        self.webSocketConnectionInfo = t("Клиент подключается к телеграму так же, как веб-версия: через WebSocket на адреса web.telegram.org. Если их режут, клиент пробует подмену домена, а потом запасные серверы. Шифрование телеграма остаётся сквозным, содержимое переписки никто по дороге не видит. Звонки идут как обычно.", "The app connects to Telegram the way the web version does: over WebSocket to web.telegram.org. If those addresses are throttled, it tries domain fronting and then backup servers. Telegram's encryption stays end-to-end, so nobody along the way can see your messages. Calls work as usual.")
+        self.webSocketCloudflare = t("Запасные серверы через Cloudflare", "Backup servers via Cloudflare")
+        self.webSocketCloudflareInfo = t("Если веб-адреса телеграма недоступны, соединение идёт через воркер mad на Cloudflare, а потом через серверы проекта tg-ws-proxy. Они видят только зашифрованный трафик и твой IP-адрес, но не переписку.", "If Telegram's web addresses are unreachable, the connection goes through mad's worker on Cloudflare and then the tg-ws-proxy project's servers. They see only encrypted traffic and your IP address, not your messages.")
+        self.webSocketWorker = t("Свой Cloudflare", "Your Cloudflare")
+        self.webSocketWorkerNone = t("нет", "none")
+        self.webSocketWorkerInfo = t("Свой воркер или домен на Cloudflare. Воркер бесплатный, нужен только аккаунт Cloudflare. Через них идёт трафик, если веб-адреса телеграма недоступны, и пробуются они раньше общих запасных серверов.", "Your own worker or domain on Cloudflare. A worker is free, you only need a Cloudflare account. Traffic goes through them when Telegram's web addresses are unreachable, and they are tried before the shared backup servers.")
+        self.webSocketWorkerSheet = t("Воркер: создай его на dash.cloudflare.com (Workers & Pages ▸ Create ▸ Hello World), замени код на скопированный и вставь домен воркера. Или укажи свой домен, настроенный на Cloudflare.", "Worker: create one at dash.cloudflare.com (Workers & Pages ▸ Create ▸ Hello World), replace its code with the copied code and paste the worker's domain. Or enter your own domain set up on Cloudflare.")
+        self.webSocketWorkerSetDomain = t("Домен воркера", "Worker domain")
+        self.webSocketWorkerDomainHint = t("Например name.username.workers.dev. Несколько доменов можно через запятую.", "For example name.username.workers.dev. Separate several domains with commas.")
+        self.webSocketWorkerCopyCode = t("Скопировать код воркера", "Copy Worker Code")
+        self.webSocketWorkerCopied = t("Код воркера скопирован", "Worker code copied")
+        self.webSocketWorkerGuide = t("Инструкция с картинками", "Step-by-Step Guide")
+        self.webSocketOwnDomain = t("Свой домен на Cloudflare", "Your Domain on Cloudflare")
+        self.webSocketOwnDomainHint = t("Домен, добавленный в Cloudflare с записями kws1…kws5 на серверы телеграма. Несколько доменов можно через запятую.", "A domain added to Cloudflare with kws1…kws5 records pointing to Telegram servers. Separate several domains with commas.")
+        self.webSocketOwnDomainGuide = t("Инструкция для своего домена", "Guide for Your Domain")
+        self.webSocketSuggestTitle = t("Не получается подключиться", "Can't connect")
+        self.webSocketSuggestText = t("Клиент давно не может подключиться к телеграму. Можно подключаться через WebSocket, как веб-версия телеграма. Выключить можно в настройках клиента.", "The app has been unable to connect to Telegram for a while. It can connect over WebSocket, like Telegram's web version. You can turn it off in the app settings.")
+        self.webSocketSuggestEnable = t("Включить", "Turn On")
+        self.webSocketSuggestLater = t("Не сейчас", "Not Now")
+        self.webSocketEnabled = t("Подключение через WebSocket включено", "WebSocket connection is on")
+        self.chatsTabBadgeIncludesMuted = t("Чаты без звука в счётчике вкладки", "Muted chats in the tab badge")
+        self.chatsTabBadgeIncludesMutedInfo = t("Вкладка «Чаты» внизу показывает число непрочитанных чатов вместе с чатами без звука. Значок на иконке приложения считается как раньше, по настройкам уведомлений.", "The Chats tab at the bottom shows the number of unread chats including muted ones. The app icon badge counts as before, by your notification settings.")
         self.forceViewOnceVoice = t("Гс и кружки одноразовые", "View-once voice and round videos")
         self.forceViewOnceVoiceInfo = t("Голосовые и кружки уходят с одним просмотром. Только в личке с людьми, не в отложенных и не в платных.", "Voice and round video messages are sent as view-once. Private chats with people only, not scheduled or paid.")
         self.hideGiftInputButton = t("Скрыть подарок в поле ввода", "Hide gift button in input")
@@ -195,6 +267,9 @@ public struct MadgramMoreFeatureStrings {
         self.hidePhoneEverywhere = t("Скрыть номер во всех профилях", "Hide phone in all profiles")
         self.showMutualContactInHeader = t("Взаимный контакт в шапке", "Mutual contact in header")
         self.mutualContactShort = t("взаимный контакт", "mutual contact")
+        self.contactLabel = t("контакт", "contact")
+        self.contactMutual = t("взаимный", "mutual")
+        self.contactNotMutual = t("не взаимный", "not mutual")
         self.showJoinDates = t("Даты вступления", "Join dates")
         self.showJoinDatesInfo = t("В профиле группы видно, когда ты вступил, а в профиле человека, открытом из группы, когда вступил он.", "Group profiles show when you joined; a person's profile opened from a group shows when they joined.")
         self.youJoined = t("Вы вступили", "You joined")
@@ -222,9 +297,11 @@ public struct MadgramMoreFeatureStrings {
         self.showMediaInfoInViewerInfo = t("В просмотрщике фото и видео рядом с датой видно дата-центр файла и когда он был загружен.", "The media viewer shows the file's data center and upload date next to the message date.")
         self.mediaUploaded = t("загружено", "uploaded")
         self.freeTranslation = t("Бесплатный перевод", "Free translation")
-        self.freeTranslationInfo = t("Перевод сообщений и чатов через Google вместо платного перевода Telegram.", "Translates messages and chats with Google instead of Telegram's paid translation.")
+        self.freeTranslationInfo = t("Перевод сообщений и чатов без Premium через выбранный переводчик.", "Translates messages and chats without Premium with the chosen translator.")
         self.freeTranscription = t("Расшифровка без премиума", "Transcription without Premium")
         self.freeTranscriptionInfo = t("Голосовые и кружки расшифровываются на устройстве системным распознаванием речи.", "Voice and round video messages are transcribed on device with system speech recognition.")
+        self.uploadLiveActivity = t("Загрузка в Dynamic Island", "Uploads in Dynamic Island")
+        self.uploadLiveActivityInfo = t("Показывает Live Activity с прогрессом, когда отправляется большой файл или отправка идёт дольше нескольких секунд, и продолжает её в фоне. Обычные сообщения и мелкие фото её не вызывают.", "Shows a Live Activity with progress when a large file is sending or a send takes more than a few seconds, and keeps it going in the background. Regular messages and small photos don't trigger it.")
         self.cameraSection = t("Камера", "Camera")
         self.cameraResolution = t("Разрешение видео", "Video resolution")
         self.cameraFrameRate = t("Частота кадров", "Frame rate")
@@ -234,6 +311,26 @@ public struct MadgramMoreFeatureStrings {
         self.roundVideoQualityHigh = t("Высокое", "High")
         self.roundVideoQualityMax = t("Максимальное", "Maximum")
         self.roundVideoUltraWide = t("Кружки на 0.5x", "Round videos at 0.5x")
+        self.archiveTopChats = t("Чаты в архиве", "Chats in Archive")
+        self.archiveTopChatsHeader = t("Больше всего сохранено", "Most saved")
+        self.archiveTopChatsInfo = t("Сколько удалённых сообщений и прошлых версий изменённых сохранено по каждому чату. Нажми на чат, чтобы открыть его.", "How many deleted messages and earlier versions of edited ones are saved for each chat. Tap a chat to open it.")
+        self.archiveTopChatsEmpty = t("В архиве пока ничего нет", "Nothing is saved yet")
+        self.archiveTopChatsCount = { messages, versions in
+            var parts: [String] = []
+            if messages != 0 {
+                parts.append(ru ? "удалённых: \(messages)" : "deleted: \(messages)")
+            }
+            if versions != 0 {
+                parts.append(ru ? "версий: \(versions)" : "versions: \(versions)")
+            }
+            return parts.joined(separator: ", ")
+        }
+        self.newProfileScreen = t("Новый профиль", "New profile screen")
+        self.newProfileScreenInfo = t("Профили открываются на новом экране телеграма. Он ещё сырой: часть возможностей клиента в нём может не работать.", "Profiles open on Telegram's new screen. It is still unfinished: some of the app's features may not work there.")
+        self.roundVideoMuted = t("Кружки без звука", "Round videos without sound")
+        self.roundVideoMutedInfo = t("Кружок уходит без звука. Переключить для одного кружка можно кнопкой с микрофоном, когда запись закреплена.", "Round videos are sent without sound. To switch it for one video, tap the microphone button while recording is locked.")
+        self.roundVideoMutedOn = t("Кружок уйдёт без звука", "This round video will be sent without sound")
+        self.roundVideoMutedOff = t("Кружок уйдёт со звуком", "This round video will be sent with sound")
         self.roundVideoUltraWideInfo = t("Задняя камера пишет кружки на ультраширике. У фронталки ультраширика нет.", "The rear camera records round videos with the ultra-wide lens. Front cameras have no ultra-wide lens.")
         self.localName = t("Локальное имя", "Local name")
         self.localNamePlaceholder = t("Имя", "Name")
@@ -247,8 +344,25 @@ public struct MadgramMoreFeatureStrings {
         self.lockedChats = t("Заблокированные чаты", "Locked chats")
         self.lockedChatsEmpty = t("Заблокированных чатов нет", "No locked chats")
         self.lockedChatPreview = t("Чат заблокирован", "Chat is locked")
+        self.lockedSectionPreview = t("Закрыто паролем", "Locked with a password")
+        self.lockedSecretChatTitle = t("Секретный чат", "Secret chat")
+        self.appIconTitles = [
+            "MadDefault": "mad",
+            "MadRed": t("Красная", "Red"),
+            "MadNeon": t("Неон", "Neon"),
+            "MadChrome": t("Хром", "Chrome"),
+            "MadGold": t("Золото", "Gold"),
+            "MadHolo": t("Голограмма", "Hologram"),
+            "MadGlass": t("Стекло", "Glass"),
+            "MadCarbon": t("Карбон", "Carbon"),
+            "MadClay": t("Керамика", "Ceramic"),
+            "MadPixel": t("Пиксель", "Pixel"),
+            "MadHalftone": t("Полутон", "Halftone"),
+            "MadThermal": t("Тепловизор", "Thermal"),
+            "MadAurora": t("Сияние", "Aurora")
+        ]
         self.localPassword = t("Локальный пароль", "Local password")
-        self.localPasswordInfo = t("Пароль mad для заблокированных чатов и трат звёзд. Хранится только на этом устройстве, к паролю Telegram отношения не имеет.", "mad's password for locked chats and spending stars. Stored only on this device, separate from your Telegram passcode.")
+        self.localPasswordInfo = t("Пароль клиента для заблокированных чатов и трат звёзд. Хранится только на этом устройстве, к паролю Telegram отношения не имеет.", "mad's password for locked chats and spending stars. Stored only on this device, separate from your Telegram passcode.")
         self.localPasswordSet = t("Задать пароль", "Set password")
         self.localPasswordChange = t("Сменить пароль", "Change password")
         self.localPasswordRemove = t("Убрать пароль", "Remove password")
@@ -312,7 +426,7 @@ public struct MadgramMoreFeatureStrings {
             return ru ? "\(name) вышел(а) из сети" : "\(name) went offline"
         }
         self.presenceWatched = t("Слежка за онлайном", "Online alerts")
-        self.presenceWatchedInfo = t("Уведомление, когда человек заходит в сеть и выходит. Включается через «…» в профиле. Работает, пока mad запущен.", "A notification when a person comes online or goes offline. Turn it on from the profile's \"…\" menu. Works while mad is running.")
+        self.presenceWatchedInfo = t("Уведомление, когда человек заходит в сеть и выходит. Включается через «…» в профиле. Работает, пока клиент запущен.", "A notification when a person comes online or goes offline. Turn it on from the profile's \"…\" menu. Works while mad is running.")
         self.presenceWatchedEmpty = t("Никого", "Nobody")
         self.loginAsBot = t("Войти как бот", "Log in as bot")
         self.botTokenTitle = t("Токен бота", "Bot token")
@@ -322,10 +436,10 @@ public struct MadgramMoreFeatureStrings {
         self.backupSection = t("Резервная копия", "Backup")
         self.exportSettings = t("Экспорт настроек", "Export settings")
         self.importSettings = t("Импорт настроек", "Import settings")
-        self.backupInfo = t("Все настройки mad в одном файле. Ключи ИИ-агента и пароли не выгружаются.", "All mad settings in one file. AI agent keys and passwords are not included.")
+        self.backupInfo = t("Все настройки клиента в одном файле. Ключи ИИ-агента и пароли не выгружаются.", "All mad settings in one file. AI agent keys and passwords are not included.")
         self.settingsImported = t("Настройки загружены", "Settings imported")
         self.settingsImportFailed = t("Не удалось прочитать файл", "Could not read the file")
-        self.whatsNewTitle = t("Что нового в mad", "What's new in mad")
+        self.whatsNewTitle = t("Что нового в клиенте", "What's new in mad")
         self.whatsNewDone = t("Круто", "Got it")
         self.whatsNewSettings = t("Новое можно включить прямо тут:", "Turn the new stuff on right here:")
         self.remove = t("Убрать", "Remove")
@@ -348,7 +462,10 @@ public struct MadgramMoreFeatureStrings {
         self.phoneOthers = t("в чужих профилях", "in other profiles")
         self.phoneMine = t("в своём профиле", "in my profile")
         self.linksSection = t("ссылки", "links")
+        self.ghostShortcutEnter = t("Войти призраком", "Open in Ghost Mode")
+        self.ghostShortcutExit = t("Выключить призрака", "Turn Off Ghost Mode")
         self.accounts = MadAccountsStrings(languageCode: languageCode)
+        self.pack = MadgramPackFeatureStrings(languageCode: languageCode)
     }
 }
 
@@ -382,13 +499,42 @@ public struct MadAccountsStrings {
     public let addFooter: String
     public let linked: (String) -> String
     public let linkFailed: String
+    public let linkNotRegistered: String
     public let unavailable: String
+    public let deleteAll: String
+    public let deleteAllInfo: String
+    public let deleteAllConfirm: String
+    public let deleteAllAction: String
+    public let deleteAllDone: String
+    public let privacyPolicy: String
+    public let termsOfUse: String
+    public let report: String
+    public let reportWhich: String
+    public let reportAll: String
+    public let reportReason: String
+    public let reportSpam: String
+    public let reportOffensive: String
+    public let reportImpersonation: String
+    public let reportOther: String
+    public let reportSent: String
     public let clientIdTitle: (String) -> String
-    public let clientIdText: (String) -> String
+    public let clientIdIntro: String
+    public let clientIdStepCreate: String
+    public let clientIdOpenDashboard: String
+    public let clientIdStepFields: String
+    public let clientIdFieldName: String
+    public let clientIdFieldDescription: String
+    public let clientIdFieldRedirect: String
+    public let clientIdStepApi: String
+    public let clientIdStepUsers: String
+    public let clientIdStepPaste: String
+    public let clientIdPaste: String
+    public let clientIdCopy: String
+    public let clientIdCopied: String
+    public let clientIdCopyAll: String
     public let clientIdInvalid: String
     public let clientIdContinue: String
     public let clientIdCancel: String
-    public let clientIdCopyRedirect: String
     public let domainTitle: String
     public let domainText: String
     public let domainInvalid: String
@@ -407,6 +553,17 @@ public struct MadAccountsStrings {
     public let draftsSection: String
     public let showInProfile: String
     public let showInProfileInfo: String
+    public let activityMusic: String
+    public let activityGames: String
+    public let activityMusicInfo: String
+    public let activityGamesInfo: String
+    public let activityReconnectInfo: String
+    public let activityReconnect: String
+    public let nowListening: String
+    public let nowPlaying: String
+    public let listeningStatus: (String) -> String
+    public let playingStatus: (String) -> String
+    public let playingFor: (Int) -> String
     public let openProfile: String
     public let refresh: String
     public let refreshed: String
@@ -437,14 +594,14 @@ public struct MadAccountsStrings {
         self.designSection = t("Вид в профиле", "Profile layout")
         self.designRow = t("В строчку", "Row")
         self.designList = t("Список", "List")
-        self.designInfo = t("Так блок увидят все пользователи mad.", "Every mad user sees the block this way.")
+        self.designInfo = t("Так блок увидят все пользователи клиента.", "Every mad user sees the block this way.")
         self.mySection = t("Мои аккаунты", "My accounts")
         self.empty = t("Пока ничего не привязано", "Nothing linked yet")
         self.add = t("Добавить аккаунт", "Add account")
         self.reorder = t("Порядок", "Reorder")
         self.done = t("Готово", "Done")
         self.hidden = t("скрыт", "hidden")
-        self.info = t("Аккаунты видят только пользователи mad. Каждая площадка подтверждается входом.", "Only mad users see your accounts. Every platform is verified by signing in.")
+        self.info = t("Аккаунты видят только пользователи клиента. Каждая площадка подтверждается входом.", "Only mad users see your accounts. Every platform is verified by signing in.")
         self.addTitle = t("Добавить аккаунт", "Add account")
         self.addHeadline = t("Твои площадки", "Your platforms")
         self.addSubtitle = t("Собери свои аккаунты в одном профиле.", "Collect your accounts in one profile.")
@@ -456,20 +613,48 @@ public struct MadAccountsStrings {
         self.statusAdded = t("Добавлен", "Added")
         self.statusLogin = t("Через вход", "Sign in")
         self.statusSoon = t("Скоро", "Soon")
-        self.addFooter = t("Вход на площадку подтверждает, что аккаунт твой. Пароли mad не видит.", "Signing in proves the account is yours. mad never sees your passwords.")
+        self.addFooter = t("Вход на площадку подтверждает, что аккаунт твой. Пароли клиент не видит.", "Signing in proves the account is yours. mad never sees your passwords.")
         self.linked = { name in
             return ru ? "\(name) привязан" : "\(name) linked"
         }
         self.linkFailed = t("Не получилось привязать аккаунт", "Couldn't link the account")
+        self.linkNotRegistered = t("Spotify не пустил: открой своё приложение на developer.spotify.com ▸ User Management и добавь туда почту своего аккаунта Spotify, даже если приложение создано на нём", "Spotify refused: open your app on developer.spotify.com ▸ User Management and add your Spotify account's email there, even if the app was created on it")
         self.unavailable = t("Эта площадка пока недоступна", "This platform isn't available yet")
+        self.deleteAll = t("Удалить все мои данные с сервера", "Delete all my data from the server")
+        self.deleteAllInfo = t("Удаляет с сервера клиента все привязанные аккаунты, токены, домены, бейджи, цвет ника и настройки. Аккаунт Telegram и переписка не затрагиваются.", "Removes all linked accounts, tokens, domains, badges, name color and settings from the mad server. Your Telegram account and chats are not affected.")
+        self.deleteAllConfirm = t("Удалить все свои данные с сервера клиента? Привязанные аккаунты, домены, бейджи и цвет ника пропадут насовсем. Аккаунт Telegram и переписка останутся.", "Delete all mad data from the server? Linked accounts, domains, badges and name color will be gone for good. Your Telegram account and chats stay.")
+        self.deleteAllAction = t("Удалить всё", "Delete all")
+        self.deleteAllDone = t("Твои данные удалены с сервера", "mad data deleted from the server")
+        self.privacyPolicy = t("Политика конфиденциальности", "Privacy policy")
+        self.termsOfUse = t("Условия использования", "Terms of use")
+        self.report = t("Пожаловаться", "Report")
+        self.reportWhich = t("На какую карточку пожаловаться?", "Which card do you want to report?")
+        self.reportAll = t("На все карточки", "All cards")
+        self.reportReason = t("Что не так?", "What's wrong?")
+        self.reportSpam = t("Спам или мошенничество", "Spam or scam")
+        self.reportOffensive = t("Оскорбления или травля", "Abuse or harassment")
+        self.reportImpersonation = t("Выдаёт себя за другого", "Impersonation")
+        self.reportOther = t("Другое", "Other")
+        self.reportSent = t("Жалоба отправлена, модерация посмотрит её в течение суток", "Report sent, moderators will review it within 24 hours")
         self.clientIdTitle = { name in
             return ru ? "Client ID для \(name)" : "\(name) Client ID"
         }
-        self.clientIdText = { redirect in
-            return ru ? "Создай своё приложение на developer.spotify.com, в Redirect URIs добавь\n\(redirect)\nи вставь сюда его Client ID. Секрет не нужен." : "Create your own app on developer.spotify.com, add\n\(redirect)\nto its Redirect URIs and paste its Client ID here. No secret is needed."
-        }
+        self.clientIdIntro = t("Spotify отдаёт «сейчас слушает» только через твоё собственное приложение. Это бесплатно и займёт пару минут, секрет не нужен.", "Spotify only shares «now listening» through your own app. It's free, takes a couple of minutes, and no secret is needed.")
+        self.clientIdStepCreate = t("Открой панель разработчика Spotify и нажми Create app", "Open the Spotify developer dashboard and tap Create app")
+        self.clientIdOpenDashboard = t("Открыть developer.spotify.com", "Open developer.spotify.com")
+        self.clientIdStepFields = t("Заполни поля. Redirect URI вставь и нажми Add", "Fill in the fields. Paste the Redirect URI and tap Add")
+        self.clientIdFieldName = "App name"
+        self.clientIdFieldDescription = "App description"
+        self.clientIdFieldRedirect = "Redirect URI"
+        self.clientIdStepApi = t("Отметь Web API, согласись с правилами и нажми Save", "Check Web API, accept the terms and tap Save")
+        self.clientIdStepUsers = t("В Settings ▸ User Management добавь почту своего аккаунта Spotify, даже если приложение создано на нём", "In Settings ▸ User Management add your Spotify account's email, even if the app was created on it")
+        self.clientIdStepPaste = t("В Settings скопируй Client ID и вставь сюда", "Copy the Client ID from Settings and paste it here")
+        self.clientIdPaste = t("Вставить", "Paste")
+        self.clientIdCopy = t("Копировать", "Copy")
+        self.clientIdCopied = t("Скопировано", "Copied")
+        self.clientIdCopyAll = t("Скопировать инструкцию", "Copy the instructions")
         self.clientIdInvalid = t("Client ID — это 32 символа из цифр и букв a–f", "A Client ID is 32 characters of digits and letters a–f")
-        self.clientIdContinue = t("Продолжить", "Continue")
+        self.clientIdContinue = t("Подключить", "Connect")
         self.clientIdCancel = t("Отмена", "Cancel")
         self.domainTitle = t("Свой домен", "Your domain")
         self.domainText = t("Введи домен, например example.com. Подтвердим его через DNS.", "Enter a domain like example.com. We'll verify it through DNS.")
@@ -489,9 +674,36 @@ public struct MadAccountsStrings {
         self.domainDraftStatus = t("ждём TXT-запись", "waiting for the TXT record")
         self.draftsSection = t("В процессе", "In progress")
         self.domainNotFound = t("Запись пока не видна. Подожди немного и проверь ещё раз", "The record isn't visible yet. Wait a bit and verify again")
-        self.clientIdCopyRedirect = t("Скопировать Redirect URI", "Copy Redirect URI")
         self.showInProfile = t("Показывать в профиле", "Show in profile")
         self.showInProfileInfo = t("В профиле будут видны площадка, имя аккаунта и ссылка.", "Your profile shows the platform, the account name and a link.")
+        self.activityMusic = t("Показывать, что слушаю", "Show what I'm listening to")
+        self.activityGames = t("Показывать, во что играю", "Show what I'm playing")
+        self.activityMusicInfo = t("Трек видно в профиле и в шапке чата у пользователей клиента.", "mad users see the track in your profile and in the chat header.")
+        self.activityGamesInfo = t("Игру видно в профиле и в шапке чата у пользователей клиента. Профиль Steam и сведения об играх должны быть открытыми.", "mad users see the game in your profile and in the chat header. Your Steam profile and game details have to be public.")
+        self.activityReconnectInfo = t("Чтобы показывать трек, привяжи Spotify заново: нужен доступ к тому, что сейчас играет.", "To show the track, link Spotify again: it needs access to what's playing now.")
+        self.activityReconnect = t("Привязать заново", "Link again")
+        self.nowListening = t("Сейчас слушает", "Listening now")
+        self.nowPlaying = t("Играет", "Playing")
+        self.listeningStatus = { track in
+            return ru ? "слушает: \(track)" : "listening: \(track)"
+        }
+        self.playingStatus = { game in
+            return ru ? "играет в \(game)" : "playing \(game)"
+        }
+        self.playingFor = { minutes in
+            if minutes < 1 {
+                return ru ? "Играет" : "Playing"
+            }
+            let hours = minutes / 60
+            let rest = minutes % 60
+            if hours == 0 {
+                return ru ? "Играет \(rest) мин" : "Playing for \(rest) min"
+            }
+            if rest == 0 {
+                return ru ? "Играет \(hours) ч" : "Playing for \(hours) h"
+            }
+            return ru ? "Играет \(hours) ч \(rest) мин" : "Playing for \(hours) h \(rest) min"
+        }
         self.openProfile = t("Открыть профиль", "Open profile")
         self.refresh = t("Обновить данные", "Refresh details")
         self.refreshed = t("Данные обновлены", "Details updated")

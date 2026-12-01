@@ -25,6 +25,7 @@ swift_library(
         "//submodules/Components/MultilineTextComponent",
         "//submodules/Components/BalancedTextComponent",
         "//submodules/TelegramPresentationData",
+        "//submodules/TelegramUIPreferences",
         "//submodules/AccountContext",
         "//submodules/AppBundle",
         "//submodules/ItemListUI",
@@ -38,8 +39,10 @@ swift_library(
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
         "//submodules/ChatPresentationInterfaceState",
         "//submodules/TelegramUI/Components/ChatEntityKeyboardInputNode",
+        "//submodules/TelegramUI/Components/EntityKeyboard",
         "//submodules/TelegramUI/Components/Stories/PeerListItemComponent",
         "//submodules/TelegramUI/Components/Chat/ChatMessagePaymentAlertController",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/Components/SheetComponent",
         "//submodules/UndoUI",
         "//submodules/TextFormat",
@@ -72,7 +75,13 @@ swift_library(
     srcs = glob(["Tests/*.swift"]),
     deps = [
         ":ShareScreen",
+        "//submodules/AccountContext",
         "//submodules/TelegramCore",
+        "//submodules/SSignalKit/SwiftSignalKit",
+        "//submodules/Display",
+        "//submodules/ComponentFlow",
+        "//submodules/TelegramPresentationData",
+        "//submodules/Components/ResizableSheetComponent",
     ],
 )
 

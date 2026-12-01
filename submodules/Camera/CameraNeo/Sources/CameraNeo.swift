@@ -288,6 +288,9 @@ final class CameraNeo: NSObject, CameraProtocol {
     func endExposureTargetBiasChange() {
     }
 
+    func setCaptureOrientation(_ orientation: CameraVideoOrientation?) {
+    }
+
     func takePhoto() -> Signal<PhotoCaptureResult, NoError> {
         return .complete()
     }
@@ -612,6 +615,10 @@ final class CameraNeo: NSObject, CameraProtocol {
             videoConfigured = self.configureSingleCameraVideo(position: self.positionValue.with { $0 }, addOutput: true)
         }
         let audioConfigured = !self.configuration.audio || self.configureAudio()
+        if !audioConfigured {
+            // The camera fails as before; the route says which audio device was in it (#288).
+            self.log?("audio input not configured: \(CameraAudioRoute.current.description)")
+        }
         self.session.commitConfiguration()
         self.configureVideoStabilization()
         if videoConfigured && self.useMultiCam {
@@ -771,36 +778,34 @@ final class CameraNeo: NSObject, CameraProtocol {
         return true
     }
 
+    // The log lines name no device: its name can carry the owner's (the route's port types are logged instead, #288).
     private func configureAudio() -> Bool {
-        guard let audioDevice = AVCaptureDevice.default(for: .audio),
-              let input = try? AVCaptureDeviceInput(device: audioDevice) else {
+        guard let audioDevice = AVCaptureDevice.default(for: .audio) else {
+            self.log?("audio input: no audio capture device")
+            return false
+        }
+        let input: AVCaptureDeviceInput
+        do {
+            input = try AVCaptureDeviceInput(device: audioDevice)
+        } catch {
+            // The domain and code only: an AVFoundation error's user info can describe the device.
+            let nsError = error as NSError
+            self.log?("audio input: not opened (\(nsError.domain) \(nsError.code))")
             return false
         }
         let output = AVCaptureAudioDataOutput()
         output.setSampleBufferDelegate(self, queue: self.mediaQueue)
 
-        if self.useMultiCam, #available(iOS 13.0, *), let multiCamSession = self.session as? AVCaptureMultiCamSession {
-            guard multiCamSession.canAddInput(input), multiCamSession.canAddOutput(output) else {
-                return false
-            }
-            multiCamSession.addInputWithNoConnections(input)
-            multiCamSession.addOutputWithNoConnections(output)
-            let audioPorts = input.ports.filter { $0.mediaType == .audio }
-            guard !audioPorts.isEmpty else {
-                return false
-            }
-            let connection = AVCaptureConnection(inputPorts: audioPorts, output: output)
-            guard multiCamSession.canAddConnection(connection) else {
-                return false
-            }
-            multiCamSession.addConnection(connection)
-        } else {
-            guard self.session.canAddInput(input), self.session.canAddOutput(output) else {
-                return false
-            }
-            self.session.addInput(input)
-            self.session.addOutput(output)
+        // Let the session form the audio connection, in multi-camera mode too, as the legacy camera
+        // does. A manual connection over every audio port of the input is the likely reason recording
+        // never started with a headset microphone (bugs.telegram.org/c/66487): the recorder waits for
+        // the first audio sample before it writes anything.
+        guard self.session.canAddInput(input), self.session.canAddOutput(output) else {
+            self.log?("audio input: not added (canAddInput \(self.session.canAddInput(input)), canAddOutput \(self.session.canAddOutput(output)))")
+            return false
         }
+        self.session.addInput(input)
+        self.session.addOutput(output)
 
         self.audioInput = input
         self.audioOutput = output

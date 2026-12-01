@@ -142,3 +142,60 @@ final class MadMarkdownTests: XCTestCase {
         XCTAssertEqual(result.entities.map(\.type), [.TextUrl(url: "https://example.com"), .Spoiler])
     }
 }
+
+final class MadSecretScannerTests: XCTestCase {
+    private let all = Set(MadSecretKind.allCases)
+
+    func testTokens() {
+        XCTAssertEqual(MadSecretScanner.scan("токен 1234567890:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0 держи", kinds: all), [.token])
+        XCTAssertEqual(MadSecretScanner.scan("key sk-ant-api03-abcdefghijklmnopqrstuvwxyz", kinds: all), [.token])
+        XCTAssertEqual(MadSecretScanner.scan("ghp_abcdefghijklmnopqrstuvwxyz0123456789", kinds: all), [.token])
+        XCTAssertEqual(MadSecretScanner.scan("AKIAIOSFODNN7EXAMPLE", kinds: all), [.token])
+        XCTAssertEqual(MadSecretScanner.scan("встретимся в 12:30 у метро", kinds: all), [])
+    }
+
+    func testPasswords() {
+        XCTAssertEqual(MadSecretScanner.scan("логин admin, пароль: qwerty123", kinds: all), [.password])
+        XCTAssertEqual(MadSecretScanner.scan("я забыл пароль от почты", kinds: all), [])
+    }
+
+    func testCards() {
+        XCTAssertEqual(MadSecretScanner.scan("карта 4111 1111 1111 1111", kinds: all), [.card])
+        XCTAssertEqual(MadSecretScanner.scan("заказ 4111 1111 1111 1112", kinds: all), [])
+        XCTAssertEqual(MadSecretScanner.scan("номер 79161234567", kinds: all), [])
+    }
+
+    func testSeed() {
+        XCTAssertEqual(MadSecretScanner.scan("abandon ability able about above absent absorb abstract absurd abuse access accident", kinds: all), [.seed])
+        XCTAssertEqual(MadSecretScanner.scan("1. abandon 2. ability 3. able 4. about 5. above 6. absent 7. absorb 8. abstract 9. absurd 10. abuse 11. access", kinds: all), [])
+        XCTAssertEqual(MadSecretScanner.scan("I think we should meet tomorrow near the old station and talk about it", kinds: all), [])
+    }
+
+    func testKindsFilter() {
+        XCTAssertEqual(MadSecretScanner.scan("пароль: qwerty123", kinds: [.card]), [])
+    }
+}
+
+final class MadFillerCleanerTests: XCTestCase {
+    func testRussian() {
+        XCTAssertEqual(MadFillerCleaner.clean("Ээ, ну, я думаю, что мм пойдём"), "Я думаю, что пойдём")
+        XCTAssertEqual(MadFillerCleaner.clean("ну давай завтра"), "ну давай завтра")
+        XCTAssertEqual(MadFillerCleaner.clean("Это эм важно."), "Это важно.")
+    }
+
+    func testEnglish() {
+        XCTAssertEqual(MadFillerCleaner.clean("Um, I think uh we should go"), "I think we should go")
+        XCTAssertEqual(MadFillerCleaner.clean("The umbrella is here"), "The umbrella is here")
+    }
+
+    func testStretchedAndCapitalized() {
+        XCTAssertEqual(MadFillerCleaner.clean("Эээ, нууу, как дела? Ээээ..."), "Как дела?")
+        XCTAssertEqual(MadFillerCleaner.clean("Ну, привет. Ааа, вспомнил"), "Привет. Вспомнил")
+        XCTAssertEqual(MadFillerCleaner.clean("Хммм — не знаю"), "Не знаю")
+        XCTAssertEqual(MadFillerCleaner.clean("а потом ушёл"), "а потом ушёл")
+    }
+
+    func testOnlyFillers() {
+        XCTAssertEqual(MadFillerCleaner.clean("ээ"), "ээ")
+    }
+}

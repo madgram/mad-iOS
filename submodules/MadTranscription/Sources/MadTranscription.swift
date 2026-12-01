@@ -4,6 +4,8 @@ import TelegramCore
 import AccountContext
 import ConvertOpusToAAC
 import LocalAudioTranscription
+import TelegramUIPreferences
+import MadgramText
 
 public func madTranscribeLocally(context: AccountContext, message: EngineMessage, appLocale: String) -> Signal<LocallyTranscribedAudio?, NoError> {
     guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
@@ -35,7 +37,15 @@ public func madTranscribeLocally(context: AccountContext, message: EngineMessage
             guard let path else {
                 return .single(nil)
             }
-            return transcribeAudio(path: path, appLocale: appLocale)
+            let settings = InterfaceTuningSettingsStore.shared.cached
+            return transcribeAudio(path: path, appLocale: appLocale, preferredLocale: MadTranscriptionLanguages.code(at: settings.transcriptionLanguage))
+            |> map { result -> LocallyTranscribedAudio? in
+                guard var result, settings.cleanTranscriptionFillers else {
+                    return result
+                }
+                result.text = MadFillerCleaner.clean(result.text)
+                return result
+            }
         }).start(next: { value in
             subscriber.putNext(value)
         }, completed: {

@@ -329,6 +329,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     
     var retryPasskey: (() -> Void)?
     var loginAsBot: (() -> Void)?
+    var importSession: (() -> Void)?
     
     private let debugAction: () -> Void
     
@@ -421,7 +422,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         self.noticeActivateAreaNode = AccessibilityAreaNode()
         self.noticeActivateAreaNode.accessibilityTraits = .staticText
         
-        self.noticeNode.attributedText = madAppendBotLoginLink(NSAttributedString(string: account == nil ? strings.ChangePhoneNumberNumber_Help : strings.Login_PhoneAndCountryHelp, font: Font.regular(17.0), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center), account: account, strings: strings, theme: theme)
+        self.noticeNode.attributedText = madAppendLoginLinks(NSAttributedString(string: account == nil ? strings.ChangePhoneNumberNumber_Help : strings.Login_PhoneAndCountryHelp, font: Font.regular(17.0), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center), account: account, strings: strings, theme: theme)
         
         self.contactSyncNode = ContactSyncNode(theme: theme, strings: strings)
         
@@ -459,15 +460,8 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             }
         }
         self.noticeNode.tapAttributeAction = { [weak self] attributes, _ in
-            guard let self else {
-                return
-            }
             if let url = attributes[NSAttributedString.Key(rawValue: "URL")] as? String {
-                if url == madBotLoginUrl {
-                    self.loginAsBot?()
-                } else {
-                    self.retryPasskey?()
-                }
+                self?.openNoticeLink(url)
             }
         }
         self.noticeNode.linkHighlightColor = theme.list.itemAccentColor.withAlphaComponent(0.2)
@@ -602,7 +596,18 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             attributedText.addAttribute(.attachment, value: chevronImage, range: NSRange(range, in: attributedText.string))
         }
         
-        self.noticeNode.attributedText = madAppendBotLoginLink(attributedText, account: self.account, strings: self.strings, theme: self.theme)
+        self.noticeNode.attributedText = madAppendLoginLinks(attributedText, account: self.account, strings: self.strings, theme: self.theme)
+    }
+
+    private func openNoticeLink(_ url: String) {
+        switch url {
+        case madBotLoginUrl:
+            self.loginAsBot?()
+        case madImportSessionUrl:
+            self.importSession?()
+        default:
+            self.retryPasskey?()
+        }
     }
     
     func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
@@ -692,9 +697,10 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         transition.updateFrame(node: self.managedAnimationNode, frame: self.animationNode.frame)
         
         self.titleActivateAreaNode.frame = self.titleNode.frame
-        // The notice may carry the "log in using Passkey" link: a link element whose activation is the link's tap.
-        self.noticeActivateAreaNode.applyAccessibilityText(self.noticeNode.attributedText ?? NSAttributedString(), linkAttribute: NSAttributedString.Key(rawValue: "URL"), open: { [weak self] _ in
-            self?.retryPasskey?()
+        self.noticeActivateAreaNode.applyAccessibilityText(self.noticeNode.attributedText ?? NSAttributedString(), linkAttribute: NSAttributedString.Key(rawValue: "URL"), open: { [weak self] link in
+            if let url = link as? String {
+                self?.openNoticeLink(url)
+            }
         })
         self.noticeActivateAreaNode.frame = self.noticeNode.frame
     }
@@ -1341,8 +1347,9 @@ private final class ManagedPhoneAnimationNode: ManagedAnimationNode {
 }
 
 private let madBotLoginUrl = "mad-bot-login"
+private let madImportSessionUrl = "mad-import-session"
 
-private func madAppendBotLoginLink(_ text: NSAttributedString, account: UnauthorizedAccount?, strings: PresentationStrings, theme: PresentationTheme) -> NSAttributedString {
+private func madAppendLoginLinks(_ text: NSAttributedString, account: UnauthorizedAccount?, strings: PresentationStrings, theme: PresentationTheme) -> NSAttributedString {
     guard account != nil else {
         return text
     }
@@ -1350,11 +1357,18 @@ private func madAppendBotLoginLink(_ text: NSAttributedString, account: Unauthor
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
     result.append(NSAttributedString(string: "\n\n", font: Font.regular(17.0), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center))
-    result.append(NSAttributedString(string: strings.localFeatures.more.loginAsBot, attributes: [
-        .font: Font.regular(17.0),
-        .foregroundColor: theme.list.itemAccentColor,
-        .paragraphStyle: paragraph,
-        NSAttributedString.Key(rawValue: "URL"): madBotLoginUrl
-    ]))
+    let features = strings.localFeatures
+    let links = [(features.more.loginAsBot, madBotLoginUrl), (features.sessions.import, madImportSessionUrl)]
+    for (index, link) in links.enumerated() {
+        if index != 0 {
+            result.append(NSAttributedString(string: "\u{00A0}· ", font: Font.regular(17.0), textColor: theme.list.itemSecondaryTextColor, paragraphAlignment: .center))
+        }
+        result.append(NSAttributedString(string: link.0, attributes: [
+            .font: Font.regular(17.0),
+            .foregroundColor: theme.list.itemAccentColor,
+            .paragraphStyle: paragraph,
+            NSAttributedString.Key(rawValue: "URL"): link.1
+        ]))
+    }
     return result
 }

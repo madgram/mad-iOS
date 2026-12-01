@@ -108,6 +108,45 @@ final class MadProfileLinksTests: XCTestCase {
         XCTAssertNil(MadLinksParsing.platforms(from: Data("{}".utf8)))
     }
 
+    func testServerDrivenPlatforms() {
+        let json = """
+        [
+          {"id":"xbox","name":"Xbox","category":"games","available":true,"icon":"https://b.mad.tg/api/v1/platforms/xbox/icon.png?v=abc"},
+          {"id":"evil","name":"Evil","category":"social","icon":"http://b.mad.tg/x.png"},
+          {"id":"domain","name":"Domain","category":"work","method":"dns","available":true}
+        ]
+        """
+        guard let platforms = MadLinksParsing.platforms(from: Data(json.utf8)) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(platforms[0].icon, "https://b.mad.tg/api/v1/platforms/xbox/icon.png?v=abc")
+        XCTAssertNil(platforms[1].icon)
+        XCTAssertEqual(MadLinksPlatformInfo.name("xbox"), "Xbox")
+        XCTAssertEqual(MadLinksPlatformRegistry.shared.iconURL("xbox")?.absoluteString, "https://b.mad.tg/api/v1/platforms/xbox/icon.png?v=abc")
+        XCTAssertNil(MadLinksPlatformRegistry.shared.iconURL("evil"))
+        XCTAssertNil(MadLinksPlatformRegistry.shared.iconURL("domain"))
+    }
+
+    func testAccountRegistersPlatform() {
+        let json = """
+        {"design":"list","accounts":[{"id":"1","platform":"bluesky","handle":"me","platformName":"Bluesky","platformIcon":"https://b.mad.tg/api/v1/platforms/bluesky/icon.png?v=1"}]}
+        """
+        let profile = MadLinksParsing.profile(from: Data(json.utf8))
+        XCTAssertEqual(profile?.accounts.first?.platform, "bluesky")
+        XCTAssertEqual(MadLinksPlatformInfo.name("bluesky"), "Bluesky")
+        XCTAssertEqual(MadLinksPlatformRegistry.shared.iconURL("bluesky")?.absoluteString, "https://b.mad.tg/api/v1/platforms/bluesky/icon.png?v=1")
+        XCTAssertEqual(MadLinksPlatformInfo.name("unregisteredthing"), "Unregisteredthing")
+    }
+
+    func testDomainFaviconFromServer() {
+        let json = """
+        {"design":"row","accounts":[{"id":"d","platform":"domain","handle":"mad.tg","url":"https://mad.tg","icon":"favicon","favicon":"https://b.mad.tg/api/v1/platforms/domain/favicons/mad.tg.png?v=1"}]}
+        """
+        XCTAssertNotNil(MadLinksParsing.profile(from: Data(json.utf8)))
+        XCTAssertEqual(MadLinksPlatformRegistry.shared.faviconURL(host: "MAD.tg")?.absoluteString, "https://b.mad.tg/api/v1/platforms/domain/favicons/mad.tg.png?v=1")
+        XCTAssertNil(MadLinksPlatformRegistry.shared.faviconURL(host: "other.tg"))
+    }
+
     func testFallbackCatalog() {
         let catalog = MadLinksPlatformInfo.fallbackCatalog
         XCTAssertEqual(catalog.map { $0.id }, ["steam", "twitch", "spotify", "soundcloud", "lastfm", "github", "gitlab", "discord", "reddit"])
@@ -186,5 +225,74 @@ final class MadProfileLinksDomainTests: XCTestCase {
 
     func testDomainCategory() {
         XCTAssertEqual(MadLinksPlatformInfo.category("domain"), .work)
+    }
+
+    func testActivityParsing() {
+        let json = """
+        {"music":{"platform":"spotify","accountId":"a","title":"После полуночи","artist":"тихий город","album":null,"artwork":"https://b.mad.tg/api/v1/activity/artwork?u=x","url":"javascript:alert(1)"},
+         "game":{"platform":"steam","accountId":"b","name":"Counter-Strike 2","artwork":"http://insecure/a.jpg","url":"https://steamcommunity.com/app/730","startedAt":1700000000},
+         "ttl":30}
+        """
+        guard let activity = MadLinksParsing.activity(from: Data(json.utf8)) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(activity.music?.line, "После полуночи — тихий город")
+        XCTAssertEqual(activity.music?.artwork, "https://b.mad.tg/api/v1/activity/artwork?u=x")
+        XCTAssertNil(activity.music?.url)
+        XCTAssertNil(activity.music?.album)
+        XCTAssertEqual(activity.game?.name, "Counter-Strike 2")
+        XCTAssertNil(activity.game?.artwork)
+        XCTAssertEqual(activity.game?.startedAt, 1700000000)
+        let empty = MadLinksParsing.activity(from: Data("{\"music\":null,\"game\":null}".utf8))
+        XCTAssertEqual(empty?.isEmpty, true)
+        XCTAssertNil(MadLinksParsing.activity(from: Data("[]".utf8)))
+        XCTAssertNil(activity.music?.timeline)
+    }
+
+    func testActivityTimeline() {
+        let json = """
+        {"music":{"platform":"spotify","title":"t","artist":"a","progress":61000,"duration":200000},"game":null,"ttl":30}
+        """
+        guard let timeline = MadLinksParsing.activity(from: Data(json.utf8))?.music?.timeline else {
+            return XCTFail()
+        }
+        XCTAssertEqual(timeline.duration, 200.0)
+        XCTAssertEqual(timeline.position(at: timeline.receivedAt), 61.0)
+        XCTAssertEqual(timeline.position(at: timeline.receivedAt + 10.0), 71.0)
+        XCTAssertEqual(timeline.position(at: timeline.receivedAt + 1000.0), 200.0)
+        XCTAssertEqual(MadLinksActivity.Timeline.format(61.9), "1:01")
+        XCTAssertEqual(MadLinksActivity.Timeline.format(3725.0), "1:02:05")
+        XCTAssertEqual(MadLinksActivity.Timeline.format(0.0), "0:00")
+    }
+
+    func testAccountActivityFlagsAndHasActivity() {
+        let json = """
+        {"design":"row","hasActivity":false,"accounts":[
+          {"id":"s","platform":"spotify","handle":"x","visible":false,"activitySupported":true,"activity":true,"activityReconnect":true},
+          {"id":"g","platform":"github","handle":"y"}
+        ]}
+        """
+        guard let profile = MadLinksParsing.profile(from: Data(json.utf8)) else {
+            return XCTFail()
+        }
+        let spotify = profile.accounts[0]
+        XCTAssertTrue(spotify.activitySupported)
+        XCTAssertTrue(spotify.activity)
+        XCTAssertTrue(spotify.activityReconnect)
+        XCTAssertFalse(profile.accounts[1].activitySupported)
+        XCTAssertTrue(profile.hasActivity)
+        XCTAssertTrue(profile.publicProfile.hasActivity)
+        XCTAssertEqual(profile.publicProfile.accounts.count, 1)
+        XCTAssertFalse(spotify.withActivity(false).activity)
+        XCTAssertEqual(spotify.withActivity(false).withVisible(true).position, spotify.position)
+        let remote = MadLinksParsing.profile(from: Data("{\"hasActivity\":true,\"accounts\":[]}".utf8))
+        XCTAssertEqual(remote?.hasActivity, true)
+    }
+
+    func testActivityIntervalHasFiveSecondFloor() {
+        XCTAssertEqual(MadLinksParsing.activity(from: Data("{\"ttl\":12}".utf8))?.interval, 12.0)
+        XCTAssertEqual(MadLinksParsing.activity(from: Data("{\"ttl\":1}".utf8))?.interval, 5.0)
+        XCTAssertEqual(MadLinksParsing.activity(from: Data("{}".utf8))?.interval, 30.0)
+        XCTAssertEqual(MadLinksActivity(music: nil, game: nil, interval: 0.0).interval, 5.0)
     }
 }

@@ -40,6 +40,8 @@ public enum MadgramDeepLinkRoute: String, CaseIterable {
     case hiddenRules = "hidden-rules"
     case names
     case companion
+    case panic
+    case streamer
 
     fileprivate static func parse(_ url: URL) -> MadgramDeepLinkRoute? {
         guard url.scheme?.lowercased() == "mad" else {
@@ -70,9 +72,9 @@ public enum MadgramDeepLinkRoute: String, CaseIterable {
             return .accounts
         case "hiding":
             return .hiding
-        case "chats", "spoilers":
+        case "chats", "spoilers", "gestures", "service-messages":
             return .chats
-        case "messages":
+        case "messages", "translation", "transcription":
             return .messages
         case "other":
             return .other
@@ -92,6 +94,10 @@ public enum MadgramDeepLinkRoute: String, CaseIterable {
             return .names
         case "companion":
             return .companion
+        case "panic", "panic-code":
+            return .panic
+        case "streamer", "streamer-mode":
+            return .streamer
         case "ghost", "ghost-mode":
             return .ghost
         case "filters", "message-filters":
@@ -159,6 +165,10 @@ public func madgramControllerForDeepLink(context: AccountContext, url: URL) -> V
         return madPeerListController(context: context, kind: .aliases)
     case .companion:
         return DebugCompanionScreen(context: context)
+    case .panic:
+        return madPanicController(context: context)
+    case .streamer:
+        return madStreamerController(context: context)
     }
 }
 
@@ -177,6 +187,7 @@ private final class MadgramControllerArguments {
     let openAgent: () -> Void
     let openCategory: (MadSettingsCategory) -> Void
     let openNotifications: () -> Void
+    let openLegal: (String) -> Void
     let madAction: (MadAction) -> Void
 
     init(
@@ -194,6 +205,7 @@ private final class MadgramControllerArguments {
         openAgent: @escaping () -> Void,
         openCategory: @escaping (MadSettingsCategory) -> Void,
         openNotifications: @escaping () -> Void,
+        openLegal: @escaping (String) -> Void,
         madAction: @escaping (MadAction) -> Void
     ) {
         self.madAction = madAction
@@ -211,6 +223,7 @@ private final class MadgramControllerArguments {
         self.openAgent = openAgent
         self.openCategory = openCategory
         self.openNotifications = openNotifications
+        self.openLegal = openLegal
     }
 }
 
@@ -235,13 +248,23 @@ enum MadAction: Equatable {
     case roundQuality
     case exportSettings
     case importSettings
+    case sessions
     case changelogChat
+    case autolock
+    case panicCode
+    case streamer
+    case howSeeMe
+    case webSocketWorker
+    case choice(MadChoiceKey)
+    case hiddenFolders
 }
 
 private enum MadRootItem: Equatable {
     case category(MadSettingsCategory)
     case agent
     case notifications
+    case sessions
+    case legal(String)
 }
 
 private enum MadgramSection: Int32 {
@@ -504,6 +527,10 @@ private enum MadgramEntry: ItemListNodeEntry {
                     arguments.openAgent()
                 case .notifications:
                     arguments.openNotifications()
+                case .sessions:
+                    arguments.madAction(.sessions)
+                case let .legal(url):
+                    arguments.openLegal(url)
                 }
             })
         case let .privacyHeader(text), let .messagesHeader(text), let .contentHeader(text), let .interfaceHeader(text), let .otherHeader(text):
@@ -623,6 +650,7 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
     var presentTooltip: ((String, UIView) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
     var presentControllerImpl: ((ViewController) -> Void)?
+    var replaceTopControllerImpl: ((ViewController) -> Void)?
 
     let localPremiumValue = Atomic(value: LocalPremiumSettingsStore.shared.current)
     let localPremiumPromise = ValuePromise(localPremiumValue.with { $0 }, ignoreRepeated: true)
@@ -644,7 +672,20 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
             let current = InterfaceTuningSettingsStore.shared.cached
             let updated = f(current)
             let spendKinds: [MadSubToggle] = [.spendReactions, .spendMessages, .spendGifts, .spendTransfer, .spendPayments]
-            let weakensSpendLock = spendKinds.contains(where: { current.on(current.spendLockEnabled, $0) && !updated.on(updated.spendLockEnabled, $0) })
+            let sectionKinds: [MadSubToggle] = [.lockArchive, .lockSecretChats, .lockCalls, .lockSettings, .lockDeleteChats, .lockDeletedMessages]
+            if !current.sectionLockEnabled && updated.sectionLockEnabled && !MadLock.hasPassword {
+                MadLock.presentSetup(strings: context.sharedContext.currentPresentationData.with { $0 }.strings, completion: { success in
+                    if success {
+                        InterfaceTuningSettingsStore.shared.update { current in
+                            return f(current)
+                        }
+                    } else {
+                        InterfaceTuningSettingsStore.shared.update { $0 }
+                    }
+                })
+                return
+            }
+            let weakensSpendLock = spendKinds.contains(where: { current.on(current.spendLockEnabled, $0) && !updated.on(updated.spendLockEnabled, $0) }) || sectionKinds.contains(where: { current.on(current.sectionLockEnabled, $0) && !updated.on(updated.sectionLockEnabled, $0) })
             if weakensSpendLock && MadLock.hasPassword {
                 MadLock.requireUnlock(strings: context.sharedContext.currentPresentationData.with { $0 }.strings, completion: { success in
                     if success {
@@ -720,6 +761,9 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
         openNotifications: {
             pushControllerImpl?(notificationsAndSoundsController(context: context, exceptionsList: nil, focusOnItemTag: nil))
         },
+        openLegal: { url in
+            context.sharedContext.applicationBindings.openUrl(url)
+        },
         madAction: { action in
             let more = context.sharedContext.currentPresentationData.with { $0 }.strings.localFeatures.more
             let updateInt: (WritableKeyPath<InterfaceTuningSettings, Int32>, Int32) -> Void = { keyPath, value in
@@ -741,6 +785,8 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
                 pushControllerImpl?(madPeerListController(context: context, kind: .presence))
             case .profileAccounts:
                 pushControllerImpl?(madAccountsController(context: context))
+            case .sessions:
+                pushControllerImpl?(madSessionsController(context: context))
             case .localPassword:
                 pushControllerImpl?(madLocalPasswordController(context: context))
             case .cameraResolution:
@@ -759,6 +805,46 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
                 })
             case .exportSettings:
                 madExportSettings()
+            case .streamer:
+                pushControllerImpl?(madStreamerController(context: context))
+            case let .choice(key):
+                let pack = more.pack
+                let current = settings[keyPath: madChoiceKeyPath(key)]
+                let options = madChoiceOptions(key, pack: pack)
+                madPresentOptions(context: context, present: { presentControllerImpl?($0) }, title: madChoiceTitle(key, pack: pack), options: options.map { ($0.title, $0.value == current) }, selected: { index in
+                    InterfaceTuningSettingsStore.shared.update { current in
+                        var current = current
+                        madApplyChoice(key, value: options[index].value, to: &current)
+                        return current
+                    }
+                })
+            case .howSeeMe:
+                pushControllerImpl?(madHowOthersSeeMeController(context: context))
+            case .webSocketWorker:
+                MadWebSocketWorker.present(context: context, present: { controller in
+                    presentControllerImpl?(controller)
+                })
+            case .hiddenFolders:
+                pushControllerImpl?(madHiddenFoldersController(context: context))
+            case .panicCode:
+                pushControllerImpl?(madPanicController(context: context))
+            case .autolock:
+                let _ = passcodeOptionsAccessController(context: context, replaceController: { controller in
+                    replaceTopControllerImpl?(controller)
+                }, authorizationCompleted: { result in
+                    guard case let .success(session) = result else {
+                        return
+                    }
+                    guard let replaceTopControllerImpl else {
+                        session.invalidate()
+                        return
+                    }
+                    replaceTopControllerImpl(passcodeOptionsController(context: context, settingsSession: session))
+                }).start(next: { controller in
+                    if let controller {
+                        pushControllerImpl?(controller)
+                    }
+                })
             case .changelogChat:
                 MadChangelogPreferences.setHidden(false, accountId: context.account.peerId.toInt64())
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -823,60 +909,7 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
     )
     |> map { presentationData, ghostModeSettings, localPremiumSettings, isPowerSavingEnabled, isLocalMessageArchiveEnabled, hiddenSenderCount, interfaceTuningSettings, contentFilterSettings, peerAliases, lockedChats, presenceWatched -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let strings = presentationData.strings.localFeatures
-        var entries: [MadgramEntry] = [
-            .privacyHeader(strings.madgram.privacySection),
-            .ghostMode(strings.ghostMode.title, ghostModeSettings.isEnabled ? strings.ghostMode.on : strings.ghostMode.off),
-            .hidePhoneInSettings(strings.interfaceTuning.hidePhoneInSettings, strings.interfaceTuning.hidePhoneInSettingsInfo, interfaceTuningSettings.hidePhoneInSettings),
-            .privacyInfo(strings.madgram.privacyInfo),
-
-            .messagesHeader(strings.madgram.messagesSection),
-            .localMessageArchive(strings.localMessageArchive.title, isLocalMessageArchiveEnabled ? strings.ghostMode.on : strings.ghostMode.off),
-            .messageFilters(strings.messageFilter.title, hiddenSenderCount > 0 ? "\(hiddenSenderCount)" : ""),
-            .messagesInfo(strings.madgram.messagesInfo),
-
-            .contentHeader(strings.extras.contentSection.uppercased()),
-            .hidePromotedPosts(strings.extras.hidePromotedPosts, strings.extras.hidePromotedPostsInfo, contentFilterSettings.hidePromotedPosts),
-            .promotedKeywords(strings.extras.promotedKeywords, "\(contentFilterSettings.promotedPostKeywords.count)"),
-            .hideSponsoredMessages(strings.extras.hideSponsoredMessages, strings.extras.hideSponsoredMessagesInfo, contentFilterSettings.hideSponsoredMessages),
-            .revealTextSpoilers(strings.extras.revealTextSpoilers, contentFilterSettings.revealTextSpoilers),
-            .revealMediaSpoilers(strings.extras.revealMediaSpoilers, strings.extras.revealSpoilersInfo, contentFilterSettings.revealMediaSpoilers),
-            .contentInfo(strings.extras.contentInfo),
-
-            .interfaceHeader(strings.madgram.interfaceSection),
-            .classicDesign(strings.madgram.classicDesign, interfaceTuningSettings.classicDesign),
-            .showAppBadge(strings.interfaceTuning.showAppBadge, strings.interfaceTuning.showAppBadgeInfo, interfaceTuningSettings.showAppBadge),
-        ]
-        if contentFilterSettings.revealsSpoilers {
-            var spoilerSubs: [(String, MadSubToggle)] = [
-                (strings.extras.spoilersPrivate, .spoilersPrivate),
-                (strings.extras.spoilersGroups, .spoilersGroups),
-                (strings.extras.spoilersChannels, .spoilersChannels),
-                (strings.extras.spoilersSaved, .spoilersSaved)
-            ]
-            if contentFilterSettings.revealMediaSpoilers {
-                spoilerSubs.append((strings.extras.spoilersProfileMedia, .spoilersProfileMedia))
-            }
-            for (index, (title, toggle)) in spoilerSubs.enumerated() {
-                entries.append(.spoilerSub(22 + Int32(index), title, interfaceTuningSettings.sub(toggle), toggle))
-            }
-        }
-        let secondsCount = (interfaceTuningSettings.showSecondsInMessages ? 1 : 0) + (interfaceTuningSettings.showSecondsInLastSeen ? 1 : 0)
-        entries.append(.timeSeconds(secondsCount == 0 ? strings.extras.timeSeconds : "\(strings.extras.timeSeconds) · \(secondsCount)/2", strings.extras.timeSecondsInfo, secondsCount != 0))
-        if secondsCount != 0 {
-            entries.append(.secondsInMessages(strings.extras.secondsInMessages, interfaceTuningSettings.showSecondsInMessages))
-            entries.append(.secondsInLastSeen(strings.extras.secondsInLastSeen, interfaceTuningSettings.showSecondsInLastSeen))
-        }
-        entries += [
-            .chatCompanion(strings.extras.chatCompanion, strings.extras.chatCompanionInfo, interfaceTuningSettings.showChatCompanion),
-            .companionSettings(strings.extras.companionSettings),
-            .interfaceTuning(strings.interfaceTuning.title),
-            .interfaceInfo(strings.madgram.classicDesignInfo),
-
-            .otherHeader(strings.madgram.otherSection),
-            .powerSaving(strings.madgram.powerSaving, strings.madgram.powerSavingInfo, isPowerSavingEnabled),
-            .localPremium(strings.localPremium.title, strings.extras.localPremiumInfo, localPremiumSettings.isEnabled)
-        ]
-        entries += madExtraEntries(settings: interfaceTuningSettings, contentFilter: contentFilterSettings, more: strings.more, aliasesCount: peerAliases.count, lockedCount: lockedChats.count, presenceCount: presenceWatched.count)
+        var entries = madCategoryEntries(strings: strings, ghostModeEnabled: ghostModeSettings.isEnabled, localPremiumEnabled: localPremiumSettings.isEnabled, isPowerSavingEnabled: isPowerSavingEnabled, isLocalMessageArchiveEnabled: isLocalMessageArchiveEnabled, hiddenSenderCount: hiddenSenderCount, interfaceTuningSettings: interfaceTuningSettings, contentFilterSettings: contentFilterSettings, aliasesCount: peerAliases.count, lockedCount: lockedChats.count, presenceCount: presenceWatched.count)
         let extras = strings.extras
         let title: String
         if let category {
@@ -892,8 +925,11 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
                 (.notifications, "bell", extras.categoryNotifications, ""),
                 (.category(.hiding), "eye.slash", strings.more.categoryHiding, ""),
                 (.category(.privacy), "hand.raised", extras.categoryPrivacy, ghostModeSettings.isEnabled ? strings.ghostMode.on : ""),
+                (.sessions, "key", strings.sessions.title, ""),
                 (.agent, "sparkles", extras.aiAgent, agentLabel),
-                (.category(.other), "slider.horizontal.3", extras.categoryOther, "")
+                (.category(.other), "slider.horizontal.3", extras.categoryOther, ""),
+                (.legal("https://b.mad.tg/privacy"), "lock.doc", strings.more.accounts.privacyPolicy, ""),
+                (.legal("https://b.mad.tg/terms"), "doc.text", strings.more.accounts.termsOfUse, "")
             ]
             entries = [.rootHeader(extras.categoriesHeader)]
             for (index, item) in items.enumerated() {
@@ -930,6 +966,9 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
     presentControllerImpl = { [weak controller] c in
         controller?.present(c, in: .window(.root))
     }
+    replaceTopControllerImpl = { [weak controller] c in
+        (controller?.navigationController as? NavigationController)?.replaceTopController(c, animated: true)
+    }
     var currentTooltipController: TooltipController?
     presentTooltip = { [weak controller] text, sourceView in
         guard let controller else {
@@ -944,6 +983,114 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
         )
     }
     return controller
+}
+
+private func madCategoryEntries(strings: LocalFeatureStrings, ghostModeEnabled: Bool, localPremiumEnabled: Bool, isPowerSavingEnabled: Bool, isLocalMessageArchiveEnabled: Bool, hiddenSenderCount: Int, interfaceTuningSettings: InterfaceTuningSettings, contentFilterSettings: ChatContentFilterSettings, aliasesCount: Int, lockedCount: Int, presenceCount: Int) -> [MadgramEntry] {
+    var entries: [MadgramEntry] = [
+        .privacyHeader(strings.madgram.privacySection),
+        .ghostMode(strings.ghostMode.title, ghostModeEnabled ? strings.ghostMode.on : strings.ghostMode.off),
+        .hidePhoneInSettings(strings.interfaceTuning.hidePhoneInSettings, strings.interfaceTuning.hidePhoneInSettingsInfo, interfaceTuningSettings.hidePhoneInSettings),
+        .privacyInfo(strings.madgram.privacyInfo),
+
+        .messagesHeader(strings.madgram.messagesSection),
+        .localMessageArchive(strings.localMessageArchive.title, isLocalMessageArchiveEnabled ? strings.ghostMode.on : strings.ghostMode.off),
+        .messageFilters(strings.messageFilter.title, hiddenSenderCount > 0 ? "\(hiddenSenderCount)" : ""),
+        .messagesInfo(strings.madgram.messagesInfo),
+
+        .contentHeader(strings.extras.contentSection.uppercased()),
+        .hidePromotedPosts(strings.extras.hidePromotedPosts, strings.extras.hidePromotedPostsInfo, contentFilterSettings.hidePromotedPosts),
+        .promotedKeywords(strings.extras.promotedKeywords, "\(contentFilterSettings.promotedPostKeywords.count)"),
+        .hideSponsoredMessages(strings.extras.hideSponsoredMessages, strings.extras.hideSponsoredMessagesInfo, contentFilterSettings.hideSponsoredMessages),
+        .revealTextSpoilers(strings.extras.revealTextSpoilers, contentFilterSettings.revealTextSpoilers),
+        .revealMediaSpoilers(strings.extras.revealMediaSpoilers, strings.extras.revealSpoilersInfo, contentFilterSettings.revealMediaSpoilers),
+        .contentInfo(strings.extras.contentInfo),
+
+        .interfaceHeader(strings.madgram.interfaceSection),
+        .classicDesign(strings.madgram.classicDesign, interfaceTuningSettings.classicDesign),
+        .showAppBadge(strings.interfaceTuning.showAppBadge, strings.interfaceTuning.showAppBadgeInfo, interfaceTuningSettings.showAppBadge),
+    ]
+    if contentFilterSettings.revealsSpoilers {
+        var spoilerSubs: [(String, MadSubToggle)] = [
+            (strings.extras.spoilersPrivate, .spoilersPrivate),
+            (strings.extras.spoilersGroups, .spoilersGroups),
+            (strings.extras.spoilersChannels, .spoilersChannels),
+            (strings.extras.spoilersSaved, .spoilersSaved)
+        ]
+        if contentFilterSettings.revealMediaSpoilers {
+            spoilerSubs.append((strings.extras.spoilersProfileMedia, .spoilersProfileMedia))
+        }
+        for (index, (title, toggle)) in spoilerSubs.enumerated() {
+            entries.append(.spoilerSub(22 + Int32(index), title, interfaceTuningSettings.sub(toggle), toggle))
+        }
+    }
+    let secondsCount = (interfaceTuningSettings.showSecondsInMessages ? 1 : 0) + (interfaceTuningSettings.showSecondsInLastSeen ? 1 : 0)
+    entries.append(.timeSeconds(secondsCount == 0 ? strings.extras.timeSeconds : "\(strings.extras.timeSeconds) · \(secondsCount)/2", strings.extras.timeSecondsInfo, secondsCount != 0))
+    if secondsCount != 0 {
+        entries.append(.secondsInMessages(strings.extras.secondsInMessages, interfaceTuningSettings.showSecondsInMessages))
+        entries.append(.secondsInLastSeen(strings.extras.secondsInLastSeen, interfaceTuningSettings.showSecondsInLastSeen))
+    }
+    entries += [
+        .chatCompanion(strings.extras.chatCompanion, strings.extras.chatCompanionInfo, interfaceTuningSettings.showChatCompanion),
+        .companionSettings(strings.extras.companionSettings),
+        .interfaceTuning(strings.interfaceTuning.title),
+        .interfaceInfo(strings.madgram.classicDesignInfo),
+
+        .otherHeader(strings.madgram.otherSection),
+        .powerSaving(strings.madgram.powerSaving, strings.madgram.powerSavingInfo, isPowerSavingEnabled),
+        .localPremium(strings.localPremium.title, strings.extras.localPremiumInfo, localPremiumEnabled)
+    ]
+    entries += madExtraEntries(settings: interfaceTuningSettings, contentFilter: contentFilterSettings, more: strings.more, aliasesCount: aliasesCount, lockedCount: lockedCount, presenceCount: presenceCount)
+    return entries
+}
+
+struct MadSettingsSearchRow {
+    let category: MadSettingsCategory
+    let title: String
+    let info: String?
+}
+
+func madSettingsSearchRows(strings: LocalFeatureStrings) -> [MadSettingsSearchRow] {
+    func build(_ settings: InterfaceTuningSettings, _ contentFilter: ChatContentFilterSettings) -> [MadgramEntry] {
+        return madCategoryEntries(strings: strings, ghostModeEnabled: false, localPremiumEnabled: false, isPowerSavingEnabled: false, isLocalMessageArchiveEnabled: false, hiddenSenderCount: 0, interfaceTuningSettings: settings, contentFilterSettings: contentFilter, aliasesCount: 0, lockedCount: 0, presenceCount: 0)
+    }
+    var settings = InterfaceTuningSettings.defaultSettings
+    var contentFilter = ChatContentFilterSettings.defaultSettings
+    for entry in build(settings, contentFilter) {
+        if case let .madToggle(_, _, _, _, _, keyPath) = entry {
+            settings[keyPath: keyPath] = true
+        }
+    }
+    settings.showSecondsInMessages = true
+    settings.showSecondsInLastSeen = true
+    contentFilter.revealTextSpoilers = true
+    contentFilter.revealMediaSpoilers = true
+    var rows: [MadSettingsSearchRow] = []
+    for entry in build(settings, contentFilter) {
+        guard let category = entry.category else {
+            continue
+        }
+        let text: (String, String?)?
+        switch entry {
+        case let .ghostMode(title, _), let .localMessageArchive(title, _), let .messageFilters(title, _), let .promotedKeywords(title, _):
+            text = (title, nil)
+        case let .hidePhoneInSettings(title, info, _), let .hidePromotedPosts(title, info, _), let .hideSponsoredMessages(title, info, _), let .revealMediaSpoilers(title, info, _), let .showAppBadge(title, info, _), let .chatCompanion(title, info, _), let .powerSaving(title, info, _), let .localPremium(title, info, _):
+            text = (title, info)
+        case let .timeSeconds(_, info, _):
+            text = (strings.extras.timeSeconds, info)
+        case let .classicDesign(title, _):
+            text = (title, strings.madgram.classicDesignInfo)
+        case let .revealTextSpoilers(title, _), let .secondsInMessages(title, _), let .secondsInLastSeen(title, _), let .companionSettings(title), let .interfaceTuning(title), let .spoilerSub(_, title, _, _), let .madSub(_, _, title, _, _), let .madAction(_, _, title, _, _):
+            text = (title, nil)
+        case let .madToggle(_, _, title, info, _, _):
+            text = (title, info)
+        default:
+            text = nil
+        }
+        if case let (title, info)? = text, !title.isEmpty {
+            rows.append(MadSettingsSearchRow(category: category, title: title, info: info))
+        }
+    }
+    return rows
 }
 
 private func madCategoryTitle(_ category: MadSettingsCategory, strings: MadgramExtraFeatureStrings, more: MadgramMoreFeatureStrings) -> String {
@@ -995,12 +1142,19 @@ private func madExtraEntries(settings: InterfaceTuningSettings, contentFilter: C
     func count(_ value: Int) -> String {
         return value == 0 ? "" : "\(value)"
     }
+    let pack = more.pack
+
+    entries.append(.madInfo(399, .chats, pack.spoilersInfo))
+    entries.append(.madInfo(599, .other, pack.otherInfo))
 
     section(2000, .interface, nil)
     toggle(more.showOnlineCountAlways, more.showOnlineCountAlwaysInfo, \.showOnlineCountAlways)
+    toggle(more.chatsTabBadgeIncludesMuted, more.chatsTabBadgeIncludesMutedInfo, \.chatsTabBadgeIncludesMuted)
     toggle(more.showMutualContactInHeader, nil, \.showMutualContactInHeader)
     toggle(more.showNameInsteadOfPhone, more.showNameInsteadOfPhoneInfo, \.showNameInsteadOfPhone)
+    toggle(more.newProfileScreen, more.newProfileScreenInfo, \.newProfileScreen)
     toggle(more.staticAnimatedAvatars, nil, \.staticAnimatedAvatars, subs: [(more.whereChatList, .staticAvatarsChatList), (more.whereChats, .staticAvatarsChats), (more.whereProfile, .staticAvatarsProfile)])
+    info(pack.headerInfo)
     section(2100, .interface, more.cameraSection)
     let resolutionLabel = settings.cameraResolution == 2160 ? "4K" : (settings.cameraResolution == 720 ? "720p" : "1080p")
     action(more.cameraResolution, resolutionLabel, .cameraResolution)
@@ -1008,6 +1162,7 @@ private func madExtraEntries(settings: InterfaceTuningSettings, contentFilter: C
     let qualityLabel = settings.roundVideoQuality == 2 ? more.roundVideoQualityMax : (settings.roundVideoQuality == 1 ? more.roundVideoQualityHigh : more.roundVideoQualityStandard)
     action(more.roundVideoQuality, qualityLabel, .roundQuality)
     toggle(more.roundVideoUltraWide, more.roundVideoUltraWideInfo, \.roundVideoUltraWide)
+    toggle(more.roundVideoMuted, more.roundVideoMutedInfo, \.roundVideoMuted)
     info(more.cameraInfo)
 
     section(2200, .chats, nil)
@@ -1016,6 +1171,9 @@ private func madExtraEntries(settings: InterfaceTuningSettings, contentFilter: C
     toggle(more.showJoinDates, more.showJoinDatesInfo, \.showJoinDates, subs: [(more.joinDateMine, .joinDateMine), (more.joinDateMembers, .joinDateMembers)])
     toggle(more.showMediaInfoInViewer, more.showMediaInfoInViewerInfo, \.showMediaInfoInViewer)
     toggle(more.exactViewCounts, more.exactViewCountsInfo, \.showExactViewCounts)
+    toggle(more.showPlatformRestricted, more.showPlatformRestrictedInfo, \.showPlatformRestricted)
+    toggle(pack.ignorePartnerWallpapers, nil, \.ignorePartnerWallpapers)
+    info(pack.chatsInfo + " " + pack.ignorePartnerWallpapersInfo)
     section(2300, .chats, more.linksSection)
     toggle(more.cleanSentLinks, nil, \.cleanSentLinks)
     toggle(more.cleanOpenedLinks, nil, \.cleanOpenedLinks)
@@ -1024,28 +1182,31 @@ private func madExtraEntries(settings: InterfaceTuningSettings, contentFilter: C
     section(2400, .messages, nil)
     toggle(more.forceViewOnceVoice, more.forceViewOnceVoiceInfo, \.forceViewOnceVoice, subs: [(more.voiceMessages, .viewOnceVoice), (more.roundMessages, .viewOnceRounds)])
     toggle(more.sendInlineWithoutVia, more.sendInlineWithoutViaInfo, \.sendInlineWithoutVia)
-    toggle(more.freeTranslation, more.freeTranslationInfo, \.freeTranslation)
-    toggle(more.freeTranscription, more.freeTranscriptionInfo, \.freeTranscription)
+    toggle(more.uploadLiveActivity, more.uploadLiveActivityInfo, \.uploadLiveActivity)
 
+    info(pack.messagesInfo)
     section(2500, .privacy, nil)
     action(more.accounts.title, "", .profileAccounts)
     toggle(more.showInvisibleChars, more.showInvisibleCharsInfo, \.showInvisibleChars)
     action(more.localNames, count(aliasesCount), .localNames)
     action(more.presenceWatched, count(presenceCount), .presenceList)
-    section(2600, .privacy, more.localPassword)
+    info(pack.peopleInfo)
+    section(2600, .privacy, pack.locksSection)
     action(more.localPassword, MadLock.hasPassword ? "" : more.localPasswordNotSet, .localPassword)
     action(more.lockedChats, count(lockedCount), .lockedChats)
     toggle(more.spendLock, more.spendLockInfo, \.spendLockEnabled, subs: [(more.spendReactions, .spendReactions), (more.spendMessages, .spendMessages), (more.spendGifts, .spendGifts), (more.spendTransfer, .spendTransfer), (more.spendPayments, .spendPayments)])
-    info(more.localPasswordInfo)
+    toggle(pack.sectionLock, nil, \.sectionLockEnabled, subs: [(pack.lockArchive, .lockArchive), (pack.lockSecretChats, .lockSecretChats), (pack.lockCalls, .lockCalls), (pack.lockSettings, .lockSettings), (pack.lockDeleteChats, .lockDeleteChats), (pack.lockDeletedMessages, .lockDeletedMessages)])
+    action(pack.panicCode, MadLock.hasPanicCode ? pack.panicOn : "", .panicCode)
+    action(pack.autolock, "", .autolock)
+    info(more.localPasswordInfo + " " + pack.sectionLockInfo)
 
     section(2800, .hiding, nil)
-    toggle(more.hideVoiceRecordButton, nil, \.hideVoiceRecordButton)
     toggle(more.hidePinnedMessageBar, nil, \.hidePinnedMessageBar)
-    toggle(more.hideGiftInputButton, nil, \.hideGiftInputButton)
     toggle(more.hideBirthdays, more.hideBirthdaysInfo, \.hideBirthdays, subs: [(more.whereChatList, .birthdaysChatList), (more.whereChats, .birthdaysChat), (more.whereProfile, .birthdaysProfile)])
     toggle(more.hideSimilarChannels, nil, \.hideSimilarChannels, subs: [(more.similarInChat, .similarInChat), (more.similarInProfile, .similarInProfile), (more.similarBots, .similarBots)])
     toggle(more.hideProxySponsor, nil, \.hideProxySponsor)
     toggle(more.hidePhoneEverywhere, nil, \.hidePhoneEverywhere, subs: [(more.phoneOthers, .phoneOthers), (more.phoneMine, .phoneMine)])
+    info(pack.hidingInfo)
     section(2900, .hiding, more.hidingTextSection)
     toggle(more.hideForeignAgentLabels, more.hideForeignAgentLabelsInfo, \.hideForeignAgentLabels, subs: [(more.whereMessages, .foreignAgentMessages), (more.whereChatList, .foreignAgentChatList)])
     let rulesCount = madHiddenRuleCount(contentFilter.hiddenRulesSource)
@@ -1055,12 +1216,87 @@ private func madExtraEntries(settings: InterfaceTuningSettings, contentFilter: C
         entries.append(.madSub(id + Int32(index), category, subTitle, settings.sub(sub), sub))
     }
     id += Int32(ruleSubs.count)
+    info(pack.hidingTextInfo)
+
+    section(2650, .other, nil)
+    toggle(more.webSocketConnection, more.webSocketConnectionInfo, \.webSocketConnection)
+    if settings.webSocketConnection {
+        toggle(more.webSocketCloudflare, more.webSocketCloudflareInfo, \.webSocketCloudflare)
+        let separators: (Character) -> Bool = { $0 == "," || $0 == ";" || $0 == " " || $0.isNewline }
+        let workerCount = settings.webSocketWorkerDomains.split(whereSeparator: separators).count + settings.webSocketCloudflareDomains.split(whereSeparator: separators).count
+        action(more.webSocketWorker, workerCount == 0 ? more.webSocketWorkerNone : "\(workerCount)", .webSocketWorker)
+        info(more.webSocketWorkerInfo)
+    }
 
     section(2700, .other, more.backupSection)
     action(more.exportSettings, "", .exportSettings)
     action(more.importSettings, "", .importSettings)
     action(more.changelogShow, "", .changelogChat)
     info(more.backupInfo)
+
+    section(3000, .privacy, nil)
+    action(pack.streamerMode, settings.streamerMode ? pack.panicOn : "", .streamer)
+    info(pack.streamerShortInfo)
+    section(3100, .privacy, pack.protectionSection)
+    toggle(pack.leakGuard, nil, \.leakGuard, subs: [(pack.leakTokens, .leakTokens), (pack.leakPasswords, .leakPasswords), (pack.leakCards, .leakCards), (pack.leakSeeds, .leakSeeds)])
+    toggle(pack.miniAppDomain, nil, \.showMiniAppDomain)
+    info(pack.protectionInfo)
+    section(3150, .privacy, pack.memorySection)
+    toggle(pack.rememberDeletedNames, nil, \.rememberDeletedNames)
+    toggle(pack.rememberPeerChanges, nil, \.rememberPeerChanges)
+    info(pack.memoryInfo)
+    section(3200, .privacy, pack.profileSection)
+    action(pack.howSeeMe, "", .howSeeMe)
+    info(pack.howSeeMeInfo)
+
+    section(3400, .interface, pack.chatListSection)
+    toggle(pack.richPreviews, nil, \.richChatListPreviews)
+    action(pack.hiddenFolders, "", .hiddenFolders)
+    info(pack.chatListInfo)
+
+    section(3500, .chats, pack.gesturesSection)
+    action(pack.doubleTapIncoming, madChoiceLabel(.doubleTapIncoming, settings: settings, pack: pack), .choice(.doubleTapIncoming))
+    action(pack.doubleTapOutgoing, madChoiceLabel(.doubleTapOutgoing, settings: settings, pack: pack), .choice(.doubleTapOutgoing))
+    action(pack.swipeLeft, madChoiceLabel(.swipeLeft, settings: settings, pack: pack), .choice(.swipeLeft))
+    action(pack.swipeRight, madChoiceLabel(.swipeRight, settings: settings, pack: pack), .choice(.swipeRight))
+    info(pack.gesturesInfo)
+    section(3600, .chats, pack.serviceSection)
+    toggle(pack.hideServiceMessages, nil, \.hideServiceMessages, subs: [(pack.serviceJoins, .serviceJoins), (pack.servicePins, .servicePins), (pack.servicePhotos, .servicePhotos), (pack.serviceOther, .serviceOther)])
+    toggle(pack.collapseJoins, nil, \.collapseJoinMessages)
+    info(pack.serviceInfo)
+
+    section(4100, .hiding, pack.inputSection)
+    toggle(more.hideVoiceRecordButton, nil, \.hideVoiceRecordButton)
+    toggle(more.hideGiftInputButton, nil, \.hideGiftInputButton)
+    toggle(pack.hideAttachButton, nil, \.hideAttachButton)
+    toggle(pack.hideBotMenuButton, nil, \.hideBotMenuButton)
+    toggle(pack.hideCommandsButton, nil, \.hideCommandsButton)
+    toggle(pack.hideAutoremoveButton, nil, \.hideAutoremoveButton)
+    toggle(pack.hideScheduledButton, nil, \.hideScheduledButton)
+    toggle(pack.hideStickerButton, nil, \.hideStickerButton)
+    info(pack.inputInfo)
+    section(4200, .hiding, pack.paidSection)
+    toggle(pack.hidePaidStuff, nil, \.hidePaidStuff, subs: [(pack.paidPremiumBadges, .paidPremiumBadges), (pack.paidProfileGifts, .paidProfileGifts), (pack.paidReactions, .paidReactions), (pack.paidSettingsRows, .paidSettingsRows), (pack.paidPromos, .paidPromos)])
+    toggle(pack.hideStarRating, nil, \.hideStarRating)
+    info(pack.paidInfo)
+
+    section(3700, .messages, pack.translationSection)
+    action(pack.translationEngine, madChoiceLabel(.translationEngine, settings: settings, pack: pack), .choice(.translationEngine))
+    action(pack.translationFallback, madChoiceLabel(.translationFallback, settings: settings, pack: pack), .choice(.translationFallback))
+    info(MadBuildFlavor.isAppStore ? pack.translationInfoStore : pack.translationInfo)
+    section(3800, .messages, pack.transcriptionSection)
+    toggle(more.freeTranscription, more.freeTranscriptionInfo, \.freeTranscription)
+    action(pack.transcriptionLanguage, madChoiceLabel(.transcriptionLanguage, settings: settings, pack: pack), .choice(.transcriptionLanguage))
+    toggle(pack.cleanFillers, nil, \.cleanTranscriptionFillers)
+    info(pack.transcriptionInfo)
+    section(3900, .messages, pack.sendingSection)
+    toggle(pack.renameFiles, nil, \.renameFilesBeforeSending)
+    toggle(pack.longTextAsFileToggle, nil, \.longTextAsFile)
+    info(pack.sendingInfo)
+    section(4000, .messages, pack.voiceFilesSection)
+    toggle(pack.noAutoplayNextVoice, nil, \.noAutoplayNextVoice)
+    toggle(pack.openTextFiles, nil, \.openTextFilesInApp)
+    info(pack.voiceFilesInfo)
     return entries
 }
 

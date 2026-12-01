@@ -13,6 +13,24 @@ private let deletedMessageArchiveMediaKeepDisposables = Atomic<[DeletedMessageAr
 private let deletedMessageArchiveSessionInitialized = Atomic<Bool>(value: false)
 private let deletedMessageArchiveRetentionLastRun = Atomic<[String: Double]>(value: [:])
 private let deletedMessageArchiveRetentionInterval: Double = 120.0
+private let deletedMessageArchiveRetentionBatchSize = 200
+private let deletedMessageArchiveRetentionQueue = Queue(name: "DeletedMessageArchiveRetention", qos: .utility)
+
+private final class DeletedMessageArchiveRetentionRunner {
+    weak var postbox: Postbox?
+    var isRunning = false
+
+    init(postbox: Postbox) {
+        self.postbox = postbox
+    }
+}
+
+private let deletedMessageArchiveRetentionRunners = Atomic<[String: DeletedMessageArchiveRetentionRunner]>(value: [:])
+
+private struct DeletedMessageArchiveRetentionEntry {
+    let resourceIds: [MediaResourceId]
+    let isDisappearing: Bool
+}
 
 private func keepDeletedMessageArchiveResources(mediaBox: MediaBox, ids: [MediaResourceId]) {
     let keys = ids.map { DeletedMessageArchiveKeptResourceKey(mediaBoxPath: mediaBox.basePath, resourceId: $0) }
@@ -78,8 +96,73 @@ private func requestDeletedMessageArchiveMediaRetention(transaction: Transaction
         return current
     }
     if shouldRun {
-        updateDeletedMessageArchiveMediaRetention(transaction: transaction, mediaBox: mediaBox)
+        if !scheduleDeletedMessageArchiveMediaRetention(mediaBox: mediaBox) {
+            updateDeletedMessageArchiveMediaRetention(transaction: transaction, mediaBox: mediaBox)
+        }
     }
+}
+
+private func scheduleDeletedMessageArchiveMediaRetention(mediaBox: MediaBox) -> Bool {
+    var postbox: Postbox?
+    let _ = deletedMessageArchiveRetentionRunners.with { runners in
+        guard let runner = runners[mediaBox.basePath], let runnerPostbox = runner.postbox else {
+            return
+        }
+        postbox = runnerPostbox
+        if !runner.isRunning {
+            runner.isRunning = true
+            deletedMessageArchiveRetentionQueue.async {
+                runDeletedMessageArchiveMediaRetention(postbox: runnerPostbox, completion: {
+                    let _ = deletedMessageArchiveRetentionRunners.with { runners in
+                        if let runner = runners[mediaBox.basePath] {
+                            runner.isRunning = false
+                        }
+                    }
+                })
+            }
+        }
+    }
+    return postbox != nil
+}
+
+private func runDeletedMessageArchiveMediaRetention(postbox: Postbox, completion: @escaping () -> Void) {
+    let _ = (postbox.transaction { transaction -> (DeletedMessageArchiveSettings, [MessageId]) in
+        let settings = deletedMessageArchiveSettings(transaction: transaction)
+        let index = transaction.getPreferencesEntry(key: PreferencesKeys.deletedMessageArchiveIndex)?.get(DeletedMessageArchiveIndex.self) ?? .empty
+        return (settings, index.messageIds.map(\.messageId))
+    }
+    |> deliverOn(deletedMessageArchiveRetentionQueue)).start(next: { settings, messageIds in
+        var entries: [DeletedMessageArchiveRetentionEntry] = []
+        entries.reserveCapacity(messageIds.count)
+
+        func loadBatch(from start: Int) {
+            if start >= messageIds.count {
+                applyDeletedMessageArchiveMediaRetention(mediaBox: postbox.mediaBox, settings: settings, entries: entries)
+                completion()
+                return
+            }
+            let batch = messageIds[start ..< min(start + deletedMessageArchiveRetentionBatchSize, messageIds.count)]
+            let _ = (postbox.transaction { transaction -> [DeletedMessageArchiveRetentionEntry] in
+                return deletedMessageArchiveRetentionEntries(transaction: transaction, messageIds: batch)
+            }
+            |> deliverOn(deletedMessageArchiveRetentionQueue)).start(next: { batchEntries in
+                entries.append(contentsOf: batchEntries)
+                loadBatch(from: start + deletedMessageArchiveRetentionBatchSize)
+            })
+        }
+        loadBatch(from: 0)
+    })
+}
+
+private func deletedMessageArchiveRetentionEntries(transaction: Transaction, messageIds: ArraySlice<MessageId>) -> [DeletedMessageArchiveRetentionEntry] {
+    var result: [DeletedMessageArchiveRetentionEntry] = []
+    for messageId in messageIds {
+        guard let message = transaction.getMessage(messageId) else {
+            continue
+        }
+        result.append(DeletedMessageArchiveRetentionEntry(resourceIds: archivedResourceIds(message), isDisappearing: messageIsDisappearing(message)))
+    }
+    return result
 }
 
 private func archiveTimestamp() -> Int32 {
@@ -243,18 +326,21 @@ public func deletedMessageArchiveRetentionPlan<ID: Hashable>(
 private func updateDeletedMessageArchiveMediaRetention(transaction: Transaction, mediaBox: MediaBox) {
     let settings = deletedMessageArchiveSettings(transaction: transaction)
     let index = transaction.getPreferencesEntry(key: PreferencesKeys.deletedMessageArchiveIndex)?.get(DeletedMessageArchiveIndex.self) ?? .empty
+    let entries = deletedMessageArchiveRetentionEntries(transaction: transaction, messageIds: ArraySlice(index.messageIds.map(\.messageId)))
+    deletedMessageArchiveRetentionQueue.async {
+        applyDeletedMessageArchiveMediaRetention(mediaBox: mediaBox, settings: settings, entries: entries)
+    }
+}
 
+private func applyDeletedMessageArchiveMediaRetention(mediaBox: MediaBox, settings: DeletedMessageArchiveSettings, entries: [DeletedMessageArchiveRetentionEntry]) {
     // Keep the newest reference to a resource. This makes quota eviction stable
     // when multiple revisions or an album reuse the same cached file.
     var orderedResourceIds: [MediaResourceId] = []
     var disappearingResourceIds = Set<MediaResourceId>()
     var seenResourceIds = Set<MediaResourceId>()
-    for entry in index.messageIds.reversed() {
-        guard let message = transaction.getMessage(entry.messageId) else {
-            continue
-        }
-        let isDisappearing = messageIsDisappearing(message)
-        for id in archivedResourceIds(message).reversed() {
+    for entry in entries.reversed() {
+        let isDisappearing = entry.isDisappearing
+        for id in entry.resourceIds.reversed() {
             if seenResourceIds.insert(id).inserted {
                 orderedResourceIds.append(id)
                 if isDisappearing {
@@ -433,9 +519,6 @@ private func makeStoredCopy(
     flags.remove(.CountedAsIncoming)
 
     var tags = message.tags
-    tags.remove(.unseenPersonalMessage)
-    tags.remove(.unseenReaction)
-    tags.remove(.unseenPollVote)
     tags.remove(.pinned)
 
     return StoreMessage(
@@ -499,6 +582,18 @@ func deletedMessageArchiveExclusion(peer: Peer?, peerId: PeerId, accountPeerId: 
 }
 
 private func canArchiveMessageFromChat(transaction: Transaction, peerId: PeerId, settings: DeletedMessageArchiveSettings) -> Bool {
+    if let channel = transaction.getPeer(peerId) as? TelegramChannel, !channel.isMonoForum {
+        if case .member = channel.participationStatus {
+        } else {
+            return false
+        }
+    }
+    if let group = transaction.getPeer(peerId) as? TelegramGroup {
+        if case .Member = group.membership {
+        } else {
+            return false
+        }
+    }
     if !settings.exclusions.isEmpty {
         let accountPeerId = (transaction.getState() as? AuthorizedAccountState)?.peerId
         let kind = deletedMessageArchiveExclusion(peer: transaction.getPeer(peerId), peerId: peerId, accountPeerId: accountPeerId)
@@ -755,40 +850,128 @@ public struct DeletedMessageArchiveStats: Equatable {
     public let mediaSize: Int64
 }
 
-func _internal_deletedMessageArchiveStats(transaction: Transaction, mediaBox: MediaBox) -> DeletedMessageArchiveStats {
-    let index = transaction.getPreferencesEntry(key: PreferencesKeys.deletedMessageArchiveIndex)?.get(DeletedMessageArchiveIndex.self) ?? .empty
-    var messageCount = 0
-    var versionCount = 0
-    var resourceIds = Set<MediaResourceId>()
-    for entry in index.messageIds {
-        guard let message = transaction.getMessage(entry.messageId) else {
-            continue
+public struct DeletedMessageArchivePeerStats: Equatable {
+    public let peer: EnginePeer
+    public let messageCount: Int
+    public let versionCount: Int
+}
+
+func _internal_deletedMessageArchivePeerStats(postbox: Postbox) -> Signal<[DeletedMessageArchivePeerStats], NoError> {
+    return postbox.transaction { transaction -> [DeletedMessageArchivePeerStats] in
+        let index = transaction.getPreferencesEntry(key: PreferencesKeys.deletedMessageArchiveIndex)?.get(DeletedMessageArchiveIndex.self) ?? .empty
+        var counts: [PeerId: (messages: Int, versions: Int)] = [:]
+        for entry in index.messageIds {
+            let peerId = PeerId(entry.peerId)
+            var value = counts[peerId] ?? (0, 0)
+            if entry.namespace == Namespaces.Message.Archived {
+                value.messages += 1
+            } else if entry.namespace == Namespaces.Message.ArchivedVersion {
+                value.versions += 1
+            } else {
+                continue
+            }
+            counts[peerId] = value
         }
-        if message.id.namespace == Namespaces.Message.Archived {
-            messageCount += 1
-        } else if message.id.namespace == Namespaces.Message.ArchivedVersion {
-            versionCount += 1
+        var result: [DeletedMessageArchivePeerStats] = []
+        for (peerId, value) in counts {
+            guard let peer = transaction.getPeer(peerId) else {
+                continue
+            }
+            result.append(DeletedMessageArchivePeerStats(peer: EnginePeer(peer), messageCount: value.messages, versionCount: value.versions))
         }
-        resourceIds.formUnion(archivedResourceIds(message))
+        result.sort { lhs, rhs in
+            let lhsTotal = lhs.messageCount + lhs.versionCount
+            let rhsTotal = rhs.messageCount + rhs.versionCount
+            if lhsTotal != rhsTotal {
+                return lhsTotal > rhsTotal
+            }
+            return lhs.peer.id.toInt64() < rhs.peer.id.toInt64()
+        }
+        return result
     }
-    var mediaSize: Int64 = 0
-    for id in resourceIds {
-        if let path = mediaBox.completedResourcePath(id: id) {
-            mediaSize += fileSize(path) ?? 0
+}
+
+func _internal_deletedMessageArchiveStats(postbox: Postbox) -> Signal<DeletedMessageArchiveStats, NoError> {
+    return Signal { subscriber in
+        let disposables = DisposableSet()
+        var messageCount = 0
+        var versionCount = 0
+        var resourceIds = Set<MediaResourceId>()
+
+        func finish() {
+            deletedMessageArchiveRetentionQueue.async {
+                var mediaSize: Int64 = 0
+                for id in resourceIds {
+                    if let path = postbox.mediaBox.completedResourcePath(id: id) {
+                        mediaSize += fileSize(path) ?? 0
+                    }
+                }
+                subscriber.putNext(DeletedMessageArchiveStats(messageCount: messageCount, versionCount: versionCount, mediaSize: mediaSize))
+                subscriber.putCompletion()
+            }
         }
+
+        func loadBatch(_ messageIds: [MessageId], from start: Int) {
+            if start >= messageIds.count {
+                finish()
+                return
+            }
+            let batch = messageIds[start ..< min(start + deletedMessageArchiveRetentionBatchSize, messageIds.count)]
+            disposables.add((postbox.transaction { transaction -> (Int, Int, Set<MediaResourceId>) in
+                var batchMessages = 0
+                var batchVersions = 0
+                var batchResources = Set<MediaResourceId>()
+                for messageId in batch {
+                    guard let message = transaction.getMessage(messageId) else {
+                        continue
+                    }
+                    if message.id.namespace == Namespaces.Message.Archived {
+                        batchMessages += 1
+                    } else if message.id.namespace == Namespaces.Message.ArchivedVersion {
+                        batchVersions += 1
+                    }
+                    batchResources.formUnion(archivedResourceIds(message))
+                }
+                return (batchMessages, batchVersions, batchResources)
+            }
+            |> deliverOn(deletedMessageArchiveRetentionQueue)).start(next: { batchMessages, batchVersions, batchResources in
+                messageCount += batchMessages
+                versionCount += batchVersions
+                resourceIds.formUnion(batchResources)
+                loadBatch(messageIds, from: start + deletedMessageArchiveRetentionBatchSize)
+            }))
+        }
+
+        disposables.add((postbox.transaction { transaction -> [MessageId] in
+            let index = transaction.getPreferencesEntry(key: PreferencesKeys.deletedMessageArchiveIndex)?.get(DeletedMessageArchiveIndex.self) ?? .empty
+            return index.messageIds.map(\.messageId)
+        }
+        |> deliverOn(deletedMessageArchiveRetentionQueue)).start(next: { messageIds in
+            loadBatch(messageIds, from: 0)
+        }))
+
+        return disposables
     }
-    return DeletedMessageArchiveStats(messageCount: messageCount, versionCount: versionCount, mediaSize: mediaSize)
 }
 
 func _internal_refreshDeletedMessageArchiveMediaLimit(transaction: Transaction, mediaBox: MediaBox) {
-    updateDeletedMessageArchiveMediaRetention(transaction: transaction, mediaBox: mediaBox)
+    if !scheduleDeletedMessageArchiveMediaRetention(mediaBox: mediaBox) {
+        updateDeletedMessageArchiveMediaRetention(transaction: transaction, mediaBox: mediaBox)
+    }
 }
 
 func initializeDeletedMessageArchiveSession(postbox: Postbox) -> Signal<Never, NoError> {
     let _ = deletedMessageArchiveSessionInitialized.swap(true)
+    let _ = deletedMessageArchiveRetentionRunners.modify { runners in
+        var runners = runners
+        runners[postbox.mediaBox.basePath] = DeletedMessageArchiveRetentionRunner(postbox: postbox)
+        return runners
+    }
     return postbox.transaction { transaction -> Void in
         _ = prepareDeletedMessageArchive(transaction: transaction, mediaBox: postbox.mediaBox)
-        updateDeletedMessageArchiveMediaRetention(transaction: transaction, mediaBox: postbox.mediaBox)
     }
     |> ignoreValues
+    |> afterCompleted {
+        let _ = scheduleDeletedMessageArchiveMediaRetention(mediaBox: postbox.mediaBox)
+    }
 }

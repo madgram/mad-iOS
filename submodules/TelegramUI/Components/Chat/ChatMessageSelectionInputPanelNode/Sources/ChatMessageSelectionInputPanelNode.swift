@@ -190,6 +190,7 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
     private let forwardButton: GlassButtonView
     private let shareButton: GlassButtonView
     private let screenshotButton: GlassButtonView
+    private let copyTextButton: GlassButtonView
     private let tagButton: GlassButtonView
     private let tagEditButton: GlassButtonView
     
@@ -243,6 +244,11 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
         self.screenshotButton.isAccessibilityElement = true
         self.screenshotButton.accessibilityLabel = strings.localFeatures.messageShot.action
 
+        self.copyTextButton = GlassButtonView()
+        self.copyTextButton.icon = "Chat/Context Menu/Copy"
+        self.copyTextButton.isAccessibilityElement = true
+        self.copyTextButton.accessibilityLabel = strings.localFeatures.more.pack.copyAsText
+
         self.tagButton = GlassButtonView()
         self.tagButton.icon = "Chat/Input/Accessory Panels/TagIcon"
         self.tagButton.isAccessibilityElement = true
@@ -262,6 +268,7 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
         self.view.addSubview(self.forwardButton)
         self.view.addSubview(self.shareButton)
         self.view.addSubview(self.screenshotButton)
+        self.view.addSubview(self.copyTextButton)
         self.view.addSubview(self.tagButton)
         self.view.addSubview(self.tagEditButton)
         
@@ -275,6 +282,7 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
         self.forwardButton.button.addTarget(self, action: #selector(self.forwardButtonPressed), for: .touchUpInside)
         self.shareButton.button.addTarget(self, action: #selector(self.shareButtonPressed), for: .touchUpInside)
         self.screenshotButton.button.addTarget(self, action: #selector(self.screenshotButtonPressed), for: .touchUpInside)
+        self.copyTextButton.button.addTarget(self, action: #selector(self.copyTextButtonPressed), for: .touchUpInside)
         self.tagButton.button.addTarget(self, action: #selector(self.tagButtonPressed), for: .touchUpInside)
         self.tagEditButton.button.addTarget(self, action: #selector(self.tagButtonPressed), for: .touchUpInside)
     }
@@ -347,6 +355,17 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
             return
         }
         self.interfaceInteraction?.screenshotSelectedMessages?()
+    }
+
+    @objc private func copyTextButtonPressed() {
+        if let _ = self.presentationInterfaceState?.renderedPeer?.peer as? TelegramSecretChat {
+            return
+        }
+        if let actions = self.actions, actions.isCopyProtected {
+            self.interfaceInteraction?.displayCopyProtectionTip(self.copyTextButton, true)
+            return
+        }
+        self.interfaceInteraction?.copySelectedMessagesAsText?()
     }
 
     @objc private func tagButtonPressed() {
@@ -604,6 +623,10 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
         var displayButtons = buttons
         if !self.screenshotButton.isHidden, let shareIndex = displayButtons.firstIndex(where: { $0 === self.shareButton }) {
             displayButtons.insert(self.screenshotButton, at: shareIndex)
+        }
+        self.copyTextButton.isHidden = self.screenshotButton.isHidden || self.presentationInterfaceState?.renderedPeer?.peer is TelegramSecretChat
+        if !self.copyTextButton.isHidden, let shareIndex = displayButtons.firstIndex(where: { $0 === self.shareButton }) {
+            displayButtons.insert(self.copyTextButton, at: shareIndex)
         }
 
         let buttonSize = CGSize(width: 40.0, height: 40.0)

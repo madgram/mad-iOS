@@ -47,6 +47,7 @@ import BundleIconComponent
 import MarqueeComponent
 import EdgeEffect
 import PeerBadgeUI
+import PeerInfoData
 
 final class PeerInfoHeaderRegularContentNode: SparseNode {
     /// VoiceOver: the action buttons' container spans the header from its top, so the frame sort would read the buttons
@@ -102,7 +103,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private var isSearching: Bool = false
     private var avatarSize: CGFloat?
     
-    private let isOpenedFromChat: Bool
+    /// Opened from the chat with the user: its buttons (`peerInfoHeaderIsInUserChat`).
+    private let isInUserChat: Bool
     private let isSettings: Bool
     private let isMyProfile: Bool
     private let videoCallsEnabled: Bool
@@ -142,6 +144,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     
     let titleVerifiedIconView: ComponentHostView<Empty>
     var verifiedIconSize: CGSize?
+    var madMarkIconOffset: CGFloat = 0.0
     let titleExpandedVerifiedIconView: ComponentHostView<Empty>
     var titleExpandedVerifiedIconSize: CGSize?
     
@@ -283,7 +286,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     var updateNavigationGlass: ((PeerInfoNavigationGlass, ContainedViewLayoutTransition) -> Void)?
     /// Whether the header puts something in the bar's row place (its search, a pane's own navigation content).
     var updateNavigationRowHidden: ((Bool, ContainedViewLayoutTransition) -> Void)?
-    /// The bar's right buttons in its row, both sets (the title clears them when the header is collapsed).
+    /// The bar's right buttons in its row, the wider of its two sets, which it never shows together (the title clears
+    /// them when the header is collapsed).
     var navigationRowRightButtonCount: Int = 0
     
     private(set) var contentButtonBackgroundColor: UIColor?
@@ -302,11 +306,11 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private var currentStarRating: TelegramStarRating?
     private var currentPendingStarRating: TelegramStarPendingRating?
     
-    init(context: AccountContext, controller: PeerInfoScreenImpl, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, isMediaOnly: Bool, isSettings: Bool, isMyProfile: Bool, forumTopicThreadId: Int64?, chatLocation: ChatLocation) {
+    init(context: AccountContext, controller: PeerInfoScreenImpl, avatarInitiallyExpanded: Bool, isInUserChat: Bool, isMediaOnly: Bool, isSettings: Bool, isMyProfile: Bool, forumTopicThreadId: Int64?, chatLocation: ChatLocation) {
         self.context = context
         self.controller = controller
         self.isAvatarExpanded = avatarInitiallyExpanded
-        self.isOpenedFromChat = isOpenedFromChat
+        self.isInUserChat = isInUserChat
         self.isSettings = isSettings
         self.isMyProfile = isMyProfile
         self.videoCallsEnabled = true
@@ -738,7 +742,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         }
         
         let actionButtonKeys: [PeerInfoHeaderButtonKey] = (self.isSettings || self.isMyProfile) ? [] : peerInfoHeaderActionButtons(peer: peer, isSecretChat: isSecretChat, isContact: isContact)
-        let buttonKeys: [PeerInfoHeaderButtonKey] = (self.isSettings || self.isMyProfile) ? [] : peerInfoHeaderButtons(peer: peer, cachedData: cachedData, isOpenedFromChat: self.isOpenedFromChat, isExpanded: true, videoCallsEnabled: width > 320.0 && self.videoCallsEnabled, isSecretChat: isSecretChat, isContact: isContact, threadInfo: threadData?.info)
+        let buttonKeys: [PeerInfoHeaderButtonKey] = (self.isSettings || self.isMyProfile) ? [] : peerInfoHeaderButtons(peer: peer, cachedData: cachedData, isOpenedFromChat: self.isInUserChat, isExpanded: true, videoCallsEnabled: width > 320.0 && self.videoCallsEnabled, isSecretChat: isSecretChat, isContact: isContact, threadInfo: threadData?.info)
         
         let backgroundCoverSubject: PeerInfoCoverComponent.Subject?
         var backgroundCoverAnimateIn = false
@@ -797,7 +801,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 credibilityIcon = .scam
             } else if let emojiStatus = peer.emojiStatus {
                 statusIcon = .emojiStatus(emojiStatus)
-            } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled && (peer.id != self.context.account.peerId || self.isSettings || self.isMyProfile) {
+            } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled && !madHidesPaid(.paidPremiumBadges) && (peer.id != self.context.account.peerId || self.isSettings || self.isMyProfile) {
                 credibilityIcon = .premium
             } else {
                 credibilityIcon = .none
@@ -805,9 +809,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             if peer.isVerified {
                 credibilityIcon = .verified
             }
-            if let verificationIconFileId = peer.verificationIconFileId {
+            if let verificationIconFileId = madMarkIconFileId(peerId: peer.id, official: peer.verificationIconFileId) {
                 verifiedIcon = .emojiStatus(PeerEmojiStatus(content: .emoji(fileId: verificationIconFileId), expirationDate: nil))
             }
+            self.madMarkIconOffset = (peer.verificationIconFileId == nil && madMarkIconFileId(peerId: peer.id, official: nil) != nil) ? 0.09 : 0.0
         }
         
         var isForum = false
@@ -1450,8 +1455,11 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                         subtitle = "\(subtitle) • @\(mainUsername)"
                     }
                 }
+                let ghostLastSeen = madGhostLastSeenText(context: self.context, presentationData: presentationData)
                 if subtitle.isEmpty {
-                    subtitle = presentationData.strings.Presence_online
+                    subtitle = ghostLastSeen ?? presentationData.strings.Presence_online
+                } else if let ghostLastSeen {
+                    subtitle = "\(subtitle) • \(ghostLastSeen)"
                 }
                 subtitleStringText = subtitle
                 subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: .white)
@@ -1462,7 +1470,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 let subtitleColor: UIColor
                 subtitleColor = .white
 
-                subtitleStringText = statusData?.text ?? presentationData.strings.Presence_online
+                subtitleStringText = madGhostLastSeenText(context: self.context, presentationData: presentationData) ?? statusData?.text ?? presentationData.strings.Presence_online
                 subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: subtitleColor)
                 smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
                 
@@ -1578,7 +1586,22 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             titleConstrainedSize.width -= 60.0
         }
         
-        let titleNodeLayout = self.titleNode.updateLayout(text: titleStringText, states: [
+        // VoiceOver reads the badge drawn beside the name, as a chat list row does (ChatListItem).
+        var titleAccessibilityText = titleStringText
+        switch credibilityIcon {
+        case .verified:
+            titleAccessibilityText += ", \(presentationData.strings.VoiceOver_Common_Verified)"
+        case .premium:
+            titleAccessibilityText += ", \(presentationData.strings.Premium_Premium)"
+        case .fake:
+            titleAccessibilityText += ", \(presentationData.strings.Message_FakeAccount)"
+        case .scam:
+            titleAccessibilityText += ", \(presentationData.strings.Message_ScamAccount)"
+        case .none, .emojiStatus:
+            break
+        }
+        
+        let titleNodeLayout = self.titleNode.updateLayout(attributedText: NSAttributedString(string: titleStringText), accessibilityText: titleAccessibilityText, states: [
             TitleNodeStateRegular: MultiScaleTextState(attributes: titleAttributes, constrainedSize: titleConstrainedSize),
             TitleNodeStateExpanded: MultiScaleTextState(attributes: smallTitleAttributes, constrainedSize: titleConstrainedSize)
         ], mainState: TitleNodeStateRegular)
@@ -1591,7 +1614,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         var subtitleRatingSize: CGSize?
 
-        if let cachedData = cachedData as? CachedUserData, let starRating = cachedData.starRating {
+        if let cachedData = cachedData as? CachedUserData, let starRating = cachedData.starRating, !InterfaceTuningSettingsStore.shared.cached.hideStarRating {
             self.currentStarRating = starRating
             self.currentPendingStarRating = cachedData.pendingStarRating
         } else {
@@ -1748,6 +1771,15 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             
             transition.updateFrame(node: subtitleBackgroundButton, frame: subtitleBackgroundFrame)
             
+            // The button covers the status text and opens the forum: one element that reads the text, in place of
+            // the text's own elements (updateLayout above makes them elements again on every pass).
+            subtitleBackgroundButton.isAccessibilityElement = true
+            subtitleBackgroundButton.accessibilityLabel = subtitleStringText
+            subtitleBackgroundButton.accessibilityTraits = .button
+            for key in [TitleNodeStateRegular, TitleNodeStateExpanded] {
+                self.subtitleNode.stateNode(forKey: key)?.isAccessibilityElement = false
+            }
+            
             if let arrowImage = subtitleArrowNode.image {
                 let scaleFactor: CGFloat = 0.8
                 let arrowSize = CGSize(width: floorToScreenPixels(arrowImage.size.width * scaleFactor), height: floorToScreenPixels(arrowImage.size.height * scaleFactor))
@@ -1886,8 +1918,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 leftExpandedOffset = -titleExpandedVerifiedIconSize.width - 4.0
             }
            
-            transition.updateFrame(view: self.titleVerifiedIconView, frame: CGRect(origin: CGPoint(x: leftOffset, y: floor((titleSize.height - verifiedIconSize.height) / 2.0)), size: verifiedIconSize))
-            transition.updateFrame(view: self.titleExpandedVerifiedIconView, frame: CGRect(origin: CGPoint(x: leftExpandedOffset, y: floor((titleExpandedSize.height - titleExpandedVerifiedIconSize.height) / 2.0) + 1.0), size: titleExpandedVerifiedIconSize))
+            transition.updateFrame(view: self.titleVerifiedIconView, frame: CGRect(origin: CGPoint(x: leftOffset, y: floor((titleSize.height - verifiedIconSize.height) / 2.0) + floor(verifiedIconSize.height * self.madMarkIconOffset)), size: verifiedIconSize))
+            transition.updateFrame(view: self.titleExpandedVerifiedIconView, frame: CGRect(origin: CGPoint(x: leftExpandedOffset, y: floor((titleExpandedSize.height - titleExpandedVerifiedIconSize.height) / 2.0) + 1.0 + floor(titleExpandedVerifiedIconSize.height * self.madMarkIconOffset)), size: titleExpandedVerifiedIconSize))
             
             if case .verified = verifiedIcon {
                 nextIconX += 4.0 + verifiedIconSize.width
@@ -2288,68 +2320,68 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let apparentHeight = backgroundHeight
         let apparentBackgroundHeight = backgroundHeight
         
-        if !titleSize.width.isZero && !titleSize.height.isZero {
-            let titleScale: CGFloat
-            let subtitleScale: CGFloat
-            var subtitleOffset: CGFloat = 0.0
-            let subtitleBadgeFraction: CGFloat
-            if self.isAvatarExpanded {
-                titleScale = expandedTitleScale
-                subtitleScale = 1.0
-                subtitleBadgeFraction = 1.0
+        // Laid out whatever the title measures: a name of characters that draw nothing measures zero wide, and skipping
+        // this left the status line, its level badge and the title's emoji status at the header's origin (#184).
+        let titleScale: CGFloat
+        let subtitleScale: CGFloat
+        var subtitleOffset: CGFloat = 0.0
+        let subtitleBadgeFraction: CGFloat
+        if self.isAvatarExpanded {
+            titleScale = expandedTitleScale
+            subtitleScale = 1.0
+            subtitleBadgeFraction = 1.0
+        } else {
+            titleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * titleMinScale
+            subtitleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * subtitleMinScale
+            subtitleOffset = titleCollapseFraction * -1.0
+            subtitleBadgeFraction = (1.0 - titleCollapseFraction)
+        }
+        
+        let rawTitleFrame = titleFrame.offsetBy(dx: self.isAvatarExpanded ? titleExpandedHorizontalOffset : titleHorizontalOffset * titleScale, dy: 0.0)
+        self.titleNodeRawContainer.frame = rawTitleFrame
+        transition.updateFrame(node: self.titleNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
+        let rawSubtitleFrame = subtitleFrame
+        self.subtitleNodeRawContainer.frame = rawSubtitleFrame
+        let rawUsernameFrame = usernameFrame
+        self.usernameNodeRawContainer.frame = rawUsernameFrame
+        if self.isAvatarExpanded {
+            transition.updateFrameAdditive(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
+            transition.updateFrameAdditive(node: self.subtitleNodeContainer, frame: CGRect(origin: rawSubtitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+            transition.updateFrameAdditive(node: self.usernameNodeContainer, frame: CGRect(origin: rawUsernameFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+        } else {
+            transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
+            
+            var subtitleCenter = rawSubtitleFrame.center
+            subtitleCenter.x = rawTitleFrame.center.x + (subtitleCenter.x - rawTitleFrame.center.x) * subtitleScale
+            subtitleCenter.y += subtitleOffset
+            transition.updateFrameAdditiveToCenter(node: self.subtitleNodeContainer, frame: CGRect(origin: subtitleCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+            
+            var usernameCenter = rawUsernameFrame.center
+            usernameCenter.x = rawTitleFrame.center.x + (usernameCenter.x - rawTitleFrame.center.x) * subtitleScale
+            transition.updateFrameAdditiveToCenter(node: self.usernameNodeContainer, frame: CGRect(origin: usernameCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+        }
+        transition.updatePosition(node: self.subtitleNode, position: CGPoint(x: 0.0, y: subtitleOffset))
+        transition.updateFrame(node: self.panelSubtitleNode, frame: CGRect(origin: CGPoint(x: 0.0, y: panelSubtitleOffset - 1.0), size: CGSize()))
+        transition.updateFrame(node: self.usernameNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
+        transition.updateSublayerTransformScaleAdditive(node: self.titleNodeContainer, scale: titleScale)
+        transition.updateSublayerTransformScaleAdditive(node: self.subtitleNodeContainer, scale: subtitleScale)
+        transition.updateSublayerTransformScaleAdditive(node: self.usernameNodeContainer, scale: subtitleScale)
+        
+        if let subtitleBadgeView = self.subtitleBadgeView, let subtitleBadgeSize {
+            let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (subtitleSize.width + 8.0) * 0.5, y: floor((-subtitleBadgeSize.height) * 0.5)), size: subtitleBadgeSize)
+            transition.updateFrameAdditive(view: subtitleBadgeView, frame: subtitleBadgeFrame)
+            transition.updateAlpha(layer: subtitleBadgeView.layer, alpha: subtitleBadgeFraction)
+        }
+        
+        if let subtitleRatingView = self.subtitleRating?.view, let subtitleRatingSize {
+            let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (-subtitleSize.width) * 0.5 - subtitleRatingInset, y: floor((-subtitleRatingSize.height) * 0.5)), size: subtitleRatingSize)
+            
+            if subtitleRatingView.frame.isEmpty {
+                subtitleRatingView.frame = subtitleBadgeFrame
+                subtitleRatingView.alpha = subtitleAlpha
             } else {
-                titleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * titleMinScale
-                subtitleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * subtitleMinScale
-                subtitleOffset = titleCollapseFraction * -1.0
-                subtitleBadgeFraction = (1.0 - titleCollapseFraction)
-            }
-            
-            let rawTitleFrame = titleFrame.offsetBy(dx: self.isAvatarExpanded ? titleExpandedHorizontalOffset : titleHorizontalOffset * titleScale, dy: 0.0)
-            self.titleNodeRawContainer.frame = rawTitleFrame
-            transition.updateFrame(node: self.titleNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
-            let rawSubtitleFrame = subtitleFrame
-            self.subtitleNodeRawContainer.frame = rawSubtitleFrame
-            let rawUsernameFrame = usernameFrame
-            self.usernameNodeRawContainer.frame = rawUsernameFrame
-            if self.isAvatarExpanded {
-                transition.updateFrameAdditive(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
-                transition.updateFrameAdditive(node: self.subtitleNodeContainer, frame: CGRect(origin: rawSubtitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-                transition.updateFrameAdditive(node: self.usernameNodeContainer, frame: CGRect(origin: rawUsernameFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-            } else {
-                transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
-                
-                var subtitleCenter = rawSubtitleFrame.center
-                subtitleCenter.x = rawTitleFrame.center.x + (subtitleCenter.x - rawTitleFrame.center.x) * subtitleScale
-                subtitleCenter.y += subtitleOffset
-                transition.updateFrameAdditiveToCenter(node: self.subtitleNodeContainer, frame: CGRect(origin: subtitleCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-                
-                var usernameCenter = rawUsernameFrame.center
-                usernameCenter.x = rawTitleFrame.center.x + (usernameCenter.x - rawTitleFrame.center.x) * subtitleScale
-                transition.updateFrameAdditiveToCenter(node: self.usernameNodeContainer, frame: CGRect(origin: usernameCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-            }
-            transition.updatePosition(node: self.subtitleNode, position: CGPoint(x: 0.0, y: subtitleOffset))
-            transition.updateFrame(node: self.panelSubtitleNode, frame: CGRect(origin: CGPoint(x: 0.0, y: panelSubtitleOffset - 1.0), size: CGSize()))
-            transition.updateFrame(node: self.usernameNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
-            transition.updateSublayerTransformScaleAdditive(node: self.titleNodeContainer, scale: titleScale)
-            transition.updateSublayerTransformScaleAdditive(node: self.subtitleNodeContainer, scale: subtitleScale)
-            transition.updateSublayerTransformScaleAdditive(node: self.usernameNodeContainer, scale: subtitleScale)
-            
-            if let subtitleBadgeView = self.subtitleBadgeView, let subtitleBadgeSize {
-                let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (subtitleSize.width + 8.0) * 0.5, y: floor((-subtitleBadgeSize.height) * 0.5)), size: subtitleBadgeSize)
-                transition.updateFrameAdditive(view: subtitleBadgeView, frame: subtitleBadgeFrame)
-                transition.updateAlpha(layer: subtitleBadgeView.layer, alpha: subtitleBadgeFraction)
-            }
-            
-            if let subtitleRatingView = self.subtitleRating?.view, let subtitleRatingSize {
-                let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (-subtitleSize.width) * 0.5 - subtitleRatingInset, y: floor((-subtitleRatingSize.height) * 0.5)), size: subtitleRatingSize)
-                
-                if subtitleRatingView.frame.isEmpty {
-                    subtitleRatingView.frame = subtitleBadgeFrame
-                    subtitleRatingView.alpha = subtitleAlpha
-                } else {
-                    transition.updateFrameAdditive(view: subtitleRatingView, frame: subtitleBadgeFrame)
-                    transition.updateAlpha(layer: subtitleRatingView.layer, alpha: subtitleAlpha)
-                }
+                transition.updateFrameAdditive(view: subtitleRatingView, frame: subtitleBadgeFrame)
+                transition.updateAlpha(layer: subtitleRatingView.layer, alpha: subtitleAlpha)
             }
         }
         
@@ -2666,7 +2698,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
         
-        if let profileGiftsContext, let peer {
+        if let profileGiftsContext, let peer, !madHidesPaid(.paidProfileGifts) {
             let giftsCoverSize = self.giftsCover.update(
                 transition: ComponentTransition(transition),
                 component: AnyComponent(PeerInfoGiftsCoverComponent(
@@ -3257,4 +3289,12 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             entry.effect.appearance = appearance
         }
     }
+}
+
+private func madGhostLastSeenText(context: AccountContext, presentationData: PresentationData) -> String? {
+    guard let state = GhostModeVisiblePresence.state(accountPeerId: context.account.peerId), state.isHidden, !state.isVisiblyOnline, let lastVisibleOnline = state.lastVisibleOnline else {
+        return nil
+    }
+    let presence = EnginePeer.Presence(status: .present(until: lastVisibleOnline), lastActivity: 0)
+    return stringAndActivityForUserPresence(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, presence: presence, relativeTo: Int32(Date().timeIntervalSince1970)).0
 }

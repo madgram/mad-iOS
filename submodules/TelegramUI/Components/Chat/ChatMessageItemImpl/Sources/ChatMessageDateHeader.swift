@@ -1243,6 +1243,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
             markerNode = PeerOnlineMarkerNode()
             self.onlineMarkerNode = markerNode
             self.containerNode.addSubnode(markerNode)
+            markerNode.alpha = self.isAvatarHidden ? 0.0 : 1.0
         }
         markerNode.setImage(PresentationResourcesChatList.recentStatusOnlineIcon(self.presentationData.theme.theme, state: .regular, voiceChat: false), color: nil, transition: .immediate)
         let (markerSize, apply) = markerNode.asyncLayout()(isOnline, false)
@@ -1489,6 +1490,9 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
         }
         transition.updateTransform(node: self.avatarNode, transform: avatarTransform)
         transition.updateAlpha(node: self.avatarNode, alpha: isHidden ? 0.0 : 1.0)
+        if let onlineMarkerNode = self.onlineMarkerNode {
+            transition.updateAlpha(node: onlineMarkerNode, alpha: isHidden ? 0.0 : 1.0)
+        }
     }
 
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

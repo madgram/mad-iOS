@@ -1,6 +1,7 @@
 import UIKit
 import LocalAuthentication
 import TelegramPresentationData
+import TelegramUIPreferences
 
 final class MadLockPromptController: UIViewController, UITextFieldDelegate {
     enum Mode {
@@ -405,6 +406,10 @@ final class MadLockPromptController: UIViewController, UITextFieldDelegate {
             if MadLockCredentialStore.verify(secret) {
                 MadLockCredentialStore.resetFailures()
                 self.finish(true)
+            } else if MadPanicHook.check?(secret) == true {
+                MadLockCredentialStore.resetFailures()
+                self.finish(true)
+                MadPanicHook.trigger?()
             } else {
                 MadLockCredentialStore.registerFailure()
                 let delay = MadLockCredentialStore.blockedFor

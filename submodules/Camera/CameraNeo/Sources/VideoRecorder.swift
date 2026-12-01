@@ -185,6 +185,55 @@ private struct SingleCameraSwitchRetiming {
     var heldFrame: PendingVideoFrame?
 }
 
+// The highest bit rate the system AAC encoder accepts for this sample rate and channel count.
+private func maximumAACBitRate(sampleRate: Float64, channels: UInt32) -> Int? {
+    guard sampleRate > 0.0, channels > 0 else {
+        return nil
+    }
+    var sourceFormat = AudioStreamBasicDescription(
+        mSampleRate: sampleRate,
+        mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+        mBytesPerPacket: 4 * channels,
+        mFramesPerPacket: 1,
+        mBytesPerFrame: 4 * channels,
+        mChannelsPerFrame: channels,
+        mBitsPerChannel: 32,
+        mReserved: 0
+    )
+    var destinationFormat = AudioStreamBasicDescription(
+        mSampleRate: sampleRate,
+        mFormatID: kAudioFormatMPEG4AAC,
+        mFormatFlags: 0,
+        mBytesPerPacket: 0,
+        mFramesPerPacket: 1024,
+        mBytesPerFrame: 0,
+        mChannelsPerFrame: channels,
+        mBitsPerChannel: 0,
+        mReserved: 0
+    )
+    var converter: AudioConverterRef?
+    guard AudioConverterNew(&sourceFormat, &destinationFormat, &converter) == noErr, let converter else {
+        return nil
+    }
+    defer {
+        AudioConverterDispose(converter)
+    }
+
+    var size: UInt32 = 0
+    guard AudioConverterGetPropertyInfo(converter, kAudioConverterApplicableEncodeBitRates, &size, nil) == noErr, size > 0 else {
+        return nil
+    }
+    var ranges = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
+    guard AudioConverterGetProperty(converter, kAudioConverterApplicableEncodeBitRates, &size, &ranges) == noErr else {
+        return nil
+    }
+    guard let maximum = ranges.map({ $0.mMaximum }).max(), maximum > 0.0 else {
+        return nil
+    }
+    return Int(maximum)
+}
+
 final class VideoRecorder {
     enum Result {
         case success(
@@ -209,12 +258,14 @@ final class VideoRecorder {
     private static let maximumPendingAudioDuration: Double = 1.0
     private static let transitionDuration: Double = 0.2
     private static let singleCameraRetimingTimeout: Double = 0.5
+    private static let audioBitRate: Int = 64_000
 
     private let mediaQueue: DispatchQueue
     private let processor: RoundVideoFrameProcessor
     private let statistics: VideoRecordingStatistics
     private let url: URL
     private let hasAudio: Bool
+    private let log: ((String) -> Void)?
     private let durationUpdated: (Double) -> Void
     private let transitionImageUpdated: (UIImage?) -> Void
     private let runtimeFailure: (CameraRecordingError) -> Void
@@ -271,6 +322,7 @@ final class VideoRecorder {
         self.statistics = VideoRecordingStatistics(mode: mode, usesMultiCam: usesMultiCam, log: log)
         self.url = url
         self.hasAudio = hasAudio
+        self.log = log
         self.activePosition = initialPosition
         self.durationUpdated = durationUpdated
         self.transitionImageUpdated = transitionImageUpdated
@@ -671,36 +723,73 @@ final class VideoRecorder {
             return
         }
 
-        var audioSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVEncoderBitRateKey: 64_000
-        ]
-        if let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription) {
-            audioSettings[AVSampleRateKey] = streamDescription.pointee.mSampleRate
-            audioSettings[AVNumberOfChannelsKey] = streamDescription.pointee.mChannelsPerFrame
-        }
-
+        let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription)?.pointee
         var channelLayoutSize = 0
-        if let channelLayout = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &channelLayoutSize), channelLayoutSize > 0 {
-            audioSettings[AVChannelLayoutKey] = Data(bytes: channelLayout, count: channelLayoutSize)
+        let channelLayout = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &channelLayoutSize)
+        let inputDescription: String
+        let candidates: [CameraAudioWriterFormat?]
+        if let streamDescription {
+            inputDescription = "\(Int(streamDescription.mSampleRate)) Hz, \(streamDescription.mChannelsPerFrame) ch, \(streamDescription.mBitsPerChannel) bit, layout tag \(channelLayout.map { String($0.pointee.mChannelLayoutTag) } ?? "none")"
+            candidates = CameraAudioWriterFormat(inputSampleRate: streamDescription.mSampleRate, inputChannelCount: Int(streamDescription.mChannelsPerFrame)).candidates
+        } else {
+            // No stream description: the encoder picks the format from the source, as before, then the fallback.
+            inputDescription = "no stream description"
+            candidates = [nil, CameraAudioWriterFormat.fallback]
         }
 
-        guard assetWriter.canApply(outputSettings: audioSettings, forMediaType: .audio) else {
-            self.fail(.audioInitializationError)
+        var rejected: [String] = []
+        for format in candidates {
+            var audioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVEncoderBitRateKey: Self.audioBitRate
+            ]
+            if let format {
+                audioSettings[AVSampleRateKey] = format.sampleRate
+                audioSettings[AVNumberOfChannelsKey] = format.channelCount
+                // A headset microphone on the Bluetooth call profile delivers 8 or 16 kHz, where AAC
+                // allows at most 24 or 48 kbps for mono. canApply(outputSettings:) still accepts a higher
+                // rate, and startWriting() then fails with "Cannot Encode Media".
+                if let maximumBitRate = maximumAACBitRate(sampleRate: format.sampleRate, channels: UInt32(format.channelCount)), maximumBitRate < Self.audioBitRate {
+                    audioSettings[AVEncoderBitRateKey] = maximumBitRate
+                }
+            }
+            if format?.isInputFormat ?? true {
+                if let channelLayout, channelLayoutSize > 0 {
+                    audioSettings[AVChannelLayoutKey] = Data(bytes: channelLayout, count: channelLayoutSize)
+                }
+            } else if let format {
+                var layout = AudioChannelLayout()
+                layout.mChannelLayoutTag = format.channelCount == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo
+                audioSettings[AVChannelLayoutKey] = Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size)
+            }
+            let formatName = format?.logDescription ?? "the encoder's choice"
+
+            guard assetWriter.canApply(outputSettings: audioSettings, forMediaType: .audio) else {
+                rejected.append("\(formatName): settings not applicable")
+                continue
+            }
+            let audioInput = AVAssetWriterInput(
+                mediaType: .audio,
+                outputSettings: audioSettings,
+                sourceFormatHint: formatDescription
+            )
+            audioInput.expectsMediaDataInRealTime = true
+            guard assetWriter.canAdd(audioInput) else {
+                rejected.append("\(formatName): input not addable")
+                continue
+            }
+            assetWriter.add(audioInput)
+            self.audioInput = audioInput
+            if rejected.isEmpty && (format?.isInputFormat ?? true) {
+                self.log?("audio track: microphone \(inputDescription), written as \(formatName)")
+            } else {
+                self.log?("audio track: microphone \(inputDescription), written as \(formatName), rejected [\(rejected.joined(separator: "; "))], \(CameraAudioRoute.current.description)")
+            }
             return
         }
-        let audioInput = AVAssetWriterInput(
-            mediaType: .audio,
-            outputSettings: audioSettings,
-            sourceFormatHint: formatDescription
-        )
-        audioInput.expectsMediaDataInRealTime = true
-        guard assetWriter.canAdd(audioInput) else {
-            self.fail(.audioInitializationError)
-            return
-        }
-        assetWriter.add(audioInput)
-        self.audioInput = audioInput
+
+        self.log?("no audio track for microphone \(inputDescription), rejected [\(rejected.joined(separator: "; "))], \(CameraAudioRoute.current.description)")
+        self.fail(.audioInitializationError)
     }
 
     private func tryStartWriting() {
@@ -712,6 +801,7 @@ final class VideoRecorder {
         }
 
         guard assetWriter.startWriting() else {
+            self.log?("writer did not start: \(assetWriter.error.map { String(describing: $0) } ?? "no error")")
             self.fail()
             return
         }
@@ -872,6 +962,7 @@ final class VideoRecorder {
                 continue
             }
             guard audioInput.append(sample.sampleBuffer) else {
+                self.log?("audio sample not appended: \(self.assetWriter?.error.map { String(describing: $0) } ?? "no error")")
                 self.fail(.audioInitializationError)
                 return
             }

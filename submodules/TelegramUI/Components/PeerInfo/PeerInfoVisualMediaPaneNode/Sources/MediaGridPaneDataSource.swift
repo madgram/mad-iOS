@@ -73,11 +73,13 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
     private var attemptedThumbnailIndices = IndexSet()
     private var indexById: [EngineMessage.Id: Int] = [:]
     private var holeEntries: [HoleEntry] = []
+    private var holeIndexById: [EngineMessage.Id: Int] = [:]
     private var sortedHoles: [MediaGridPaneHole] = []
     private var anchors: [(index: Int, timestamp: Int32)] = []
     private var thumbnails: [EngineMessage.Id: MediaGridThumbnail] = [:]
     private var pendingThumbnails = Set<EngineMessage.Id>()
     private var missingThumbnails = Set<EngineMessage.Id>()
+    private var lastThumbnailRanges: [Range<Int>] = []
 
     var onThumbnailsReady: ((IndexSet) -> Void)?
 
@@ -146,6 +148,7 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
         self.attemptedThumbnailIndices = IndexSet()
         self.indexById = newIndexById
         self.holeEntries = newHoles
+        self.holeIndexById = Dictionary(newHoles.map { ($0.messageId, $0.index) }, uniquingKeysWith: { lhs, _ in lhs })
         self.sortedHoles = newHoles.map { MediaGridPaneHole(anchorIndex: $0.index) }.sorted(by: { $0.anchorIndex < $1.anchorIndex })
         self.anchors = newAnchors
 
@@ -164,8 +167,10 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
         self.attemptedThumbnailIndices = IndexSet()
         self.indexById = [:]
         self.holeEntries = []
+        self.holeIndexById = [:]
         self.sortedHoles = []
         self.anchors = []
+        self.lastThumbnailRanges = []
     }
 
     var loadedMessages: [EngineMessage] {
@@ -188,12 +193,16 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
         return self.sortedHoles
     }
 
-    func firstUnloadedIndex(in range: Range<Int>) -> Int? {
-        return IndexSet(integersIn: range).subtracting(self.loadedIndices).first
+    func unloadedIndices(in range: Range<Int>) -> IndexSet {
+        return IndexSet(integersIn: range).subtracting(self.loadedIndices)
     }
 
     func holeAnchorMessageId(at anchorIndex: Int) -> EngineMessage.Id? {
         return self.holeEntries.first(where: { $0.index == anchorIndex })?.messageId
+    }
+
+    func holeAnchorIndex(of id: EngineMessage.Id) -> Int? {
+        return self.holeIndexById[id]
     }
 
     func timestamp(at index: Int) -> Int32? {
@@ -265,7 +274,9 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
     }
 
     func prepareThumbnails(ranges: [Range<Int>]) {
+        self.lastThumbnailRanges = ranges
         var batch: [(EngineMessage.Id, EngineMedia)] = []
+        var isTruncated = false
         outer: for range in ranges {
             let candidates = IndexSet(integersIn: range).intersection(self.loadedIndices).subtracting(self.attemptedThumbnailIndices)
             for index in candidates {
@@ -282,6 +293,7 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
                 self.pendingThumbnails.insert(message.id)
                 batch.append((message.id, media))
                 if batch.count >= MediaGridPaneDataSource.thumbnailBatchLimit {
+                    isTruncated = true
                     break outer
                 }
             }
@@ -300,8 +312,14 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
                     return
                 }
                 if self.thumbnails.count + decoded.count > MediaGridPaneDataSource.thumbnailCacheLimit {
-                    self.thumbnails.removeAll()
-                    self.attemptedThumbnailIndices = IndexSet()
+                    var kept = IndexSet()
+                    for range in self.lastThumbnailRanges {
+                        kept.insert(integersIn: range)
+                    }
+                    self.thumbnails = self.thumbnails.filter { id, _ in
+                        return self.indexById[id].map { kept.contains($0) } ?? false
+                    }
+                    self.attemptedThumbnailIndices.formIntersection(kept)
                 }
                 var indices = IndexSet()
                 for (id, image) in decoded {
@@ -317,6 +335,9 @@ final class MediaGridPaneDataSource: MediaGridDataSource {
                 }
                 if !indices.isEmpty {
                     self.onThumbnailsReady?(indices)
+                }
+                if isTruncated {
+                    self.prepareThumbnails(ranges: self.lastThumbnailRanges)
                 }
             }
         }

@@ -15,6 +15,7 @@ import EmojiStatusComponent
 import TelegramUIPreferences
 import TranslateUI
 import TelegramNotices
+import PeerInfoData
 
 extension ChatControllerImpl {
     final class ContentData {
@@ -876,7 +877,7 @@ extension ChatControllerImpl {
                         if let cachedData = peerView.cachedData as? CachedUserData {
                             isManagedBot = cachedData.botManagerId != nil
                             gramAddress = cachedData.gramAddress
-                            contactStatus = ChatContactStatus(canAddContact: !peerView.peerIsContact, peerStatusSettings: cachedData.peerStatusSettings, invitedBy: nil, managingBot: managingBot)
+                            contactStatus = ChatContactStatus(canAddContact: !peerView.peerIsContact, peerStatusSettings: cachedData.peerStatusSettings, invitedBy: cachedData.peerStatusSettings?.botInviterId.flatMap { peerView.peers[$0] }, managingBot: managingBot)
                             if case let .known(value) = cachedData.businessIntro {
                                 businessIntro = value
                             }
@@ -1481,7 +1482,7 @@ extension ChatControllerImpl {
                         if let cachedData = peerView.cachedData as? CachedUserData {
                             isManagedBot = cachedData.botManagerId != nil
                             gramAddress = cachedData.gramAddress
-                            contactStatus = ChatContactStatus(canAddContact: !peerView.peerIsContact, peerStatusSettings: cachedData.peerStatusSettings, invitedBy: nil, managingBot: managingBot)
+                            contactStatus = ChatContactStatus(canAddContact: !peerView.peerIsContact, peerStatusSettings: cachedData.peerStatusSettings, invitedBy: cachedData.peerStatusSettings?.botInviterId.flatMap { peerView.peers[$0] }, managingBot: managingBot)
                             if case let .known(value) = cachedData.businessIntro {
                                 businessIntro = value
                             }
@@ -2361,14 +2362,21 @@ extension ChatControllerImpl {
                     if cachedData != nil {
                         var chatTheme: ChatTheme? = nil
                         var chatWallpaper: TelegramWallpaper?
+                        let madIgnoresWallpapers = InterfaceTuningSettingsStore.shared.cached.ignorePartnerWallpapers
                         if let cachedData = cachedData as? CachedUserData {
                             chatTheme = cachedData.chatTheme
                             chatWallpaper = cachedData.wallpaper
+                            if madIgnoresWallpapers {
+                                chatTheme = nil
+                                if !cachedData.flags.contains(.wallpaperOverridden) {
+                                    chatWallpaper = nil
+                                }
+                            }
                         } else if let cachedData = cachedData as? CachedGroupData {
-                            chatTheme = cachedData.chatTheme
+                            chatTheme = madIgnoresWallpapers ? nil : cachedData.chatTheme
                         } else if let cachedData = cachedData as? CachedChannelData {
-                            chatTheme = cachedData.chatTheme
-                            chatWallpaper = cachedData.wallpaper
+                            chatTheme = madIgnoresWallpapers ? nil : cachedData.chatTheme
+                            chatWallpaper = madIgnoresWallpapers ? nil : cachedData.wallpaper
                         }
                         
                         strongSelf.chatThemePromise.set(.single(chatTheme))
@@ -2405,6 +2413,13 @@ extension ChatControllerImpl {
                         callsPrivate = cachedData.callsPrivate
                         pinnedMessageId = cachedData.pinnedMessageId
                         voiceMessagesAvailable = cachedData.voiceMessagesAvailable
+                        #if DEBUG
+                        // Debug builds: every user's chat as one whose user doesn't accept voice messages, to try the
+                        // greyed mic's dictation (a long press) without such a contact.
+                        if ProcessInfo.processInfo.environment["TG_DEBUG_VOICE_MESSAGES_FORBIDDEN"] == "1" {
+                            voiceMessagesAvailable = false
+                        }
+                        #endif
                     } else if let cachedData = cachedData as? CachedGroupData {
                         pinnedMessageId = cachedData.pinnedMessageId
                         if let activeCall = cachedData.activeCall {

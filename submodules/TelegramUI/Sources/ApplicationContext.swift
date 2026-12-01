@@ -4,6 +4,7 @@ import UIKit
 import Intents
 import TelegramPresentationData
 import TelegramUIPreferences
+import MadLockUI
 import SwiftSignalKit
 import TelegramCore
 import Display
@@ -21,6 +22,7 @@ import PasscodeUI
 import ImageBlur
 import FastBlur
 import SettingsUI
+import PeerInfoScreen
 import AppLock
 import AccountUtils
 import ContextUI
@@ -172,7 +174,13 @@ final class AuthorizedApplicationContext {
         self.context = context
 
         self.showCallsTab = showCallsTab
-        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 })
+        // `context.isPremium` is the stored account peer's from the context's creation (`AccountInitialData.premium`), so
+        // under `news_feed = premium` a Premium account's tab bar is built with News, not given it once the peer is read.
+        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium)
+        // Before the root controller: its chat list comes from the factory, which follows this decision.
+        let _ = context.sharedContextImpl.latchChatListV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)
+        // Before the root controller too: its Settings tab follows this decision.
+        let _ = context.sharedContextImpl.latchSettingsV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)
         
         self.notificationController = NotificationContainerController(context: context)
         
@@ -305,6 +313,18 @@ final class AuthorizedApplicationContext {
             AgentAutoResponder.attach(context: context)
         }
         MadPresenceWatcher.attach(context: context)
+        MadPanicCode.attach(context: context)
+        MadHiddenFolders.attach(context: context)
+        MadPeerEventsNotifier.attach(context: context)
+        MadWSProxyManager.shared.attach(context: context)
+        madProfilePreviewFactory = { context, title, peerId, isContact, privacy in
+            return madMakeProfilePreview(context: context, viewer: MadProfileViewer(title: title, peerId: peerId, isContact: isContact, privacy: privacy))
+        }
+        let madMediaManager = context.sharedContext.mediaManager
+        MadSleepTimer.shared.pause = { [weak madMediaManager] in
+            madMediaManager?.playlistControl(.playback(.pause), type: nil)
+        }
+        MadStreamerGuard.shared.start()
         MadReactionNotifier.attach(context: context)
         MadWhatsNew.markSeen()
         MadChangelogChat.attach(context: context)
@@ -325,6 +345,12 @@ final class AuthorizedApplicationContext {
                         return false
                     }
                     if madFilterRules && MadHideRuleSet.cached(madRulesSource).matches(message.text) {
+                        return false
+                    }
+                    if let author = message.author, MadStores.isMutedSender(author.id.toInt64(), in: message.id.peerId.toInt64()) {
+                        return false
+                    }
+                    if MadStreamerGuard.shared.isHiding(.streamerBanners) {
                         return false
                     }
                     return true
@@ -851,10 +877,10 @@ final class AuthorizedApplicationContext {
             }
         }
         self.context.account.importableContacts.set(optionalImportableContacts)
-        self.context.sharedContext.deviceContactPhoneNumbers.set(optionalImportableContacts
+        self.context.sharedContext.deviceContactPhoneNumbers.set(.single(Set()) |> then(optionalImportableContacts
         |> map { contacts in
             return Set(contacts.keys.map { cleanPhoneNumber($0.rawValue) })
-        })
+        }))
         
         let previousTheme = Atomic<PresentationTheme?>(value: nil)
         self.presentationDataDisposable = (context.sharedContext.presentationData
@@ -884,9 +910,15 @@ final class AuthorizedApplicationContext {
             }
         })
 
-        self.showNewsTabDisposable = (context.appConfiguration
-        |> map { appConfiguration -> Bool in
-            return isNewsFeedEnabled(appConfiguration: appConfiguration)
+        // `news_feed = premium` follows the account's Premium status too: the tab comes and goes with a subscription.
+        let isPremiumSignal = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+        |> map { peer -> Bool in
+            return peer?.isPremium ?? false
+        }
+        |> distinctUntilChanged
+        self.showNewsTabDisposable = (combineLatest(context.appConfiguration, isPremiumSignal)
+        |> map { appConfiguration, isPremium -> Bool in
+            return isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isPremium)
         }
         |> distinctUntilChanged
         |> deliverOnMainQueue).start(next: { [weak self] value in
@@ -948,7 +980,10 @@ final class AuthorizedApplicationContext {
         }))
     }
     
-    func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) {
+    /// `completion` gets the controller the open put on the navigation stack (the chat, which may be the one already on
+    /// screen, or a forum's topic list), or nil when it opened nothing there. It may come before that controller is on
+    /// screen, and a few routes never report (a story, age verification, Saved Messages opening as a profile).
+    func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, completion: @escaping (ViewController?) -> Void = { _ in }) {
         if let storyId {
             var controllers = self.rootController.viewControllers
             controllers = controllers.filter { c in
@@ -959,7 +994,11 @@ final class AuthorizedApplicationContext {
             }
             self.rootController.setViewControllers(controllers, animated: false)
             
-            self.rootController.chatListController?.openStoriesFromNotification(peerId: storyId.peerId, storyId: storyId.id)
+            if let chatListController = self.rootController.chatListController {
+                chatListController.openStoriesFromNotification(peerId: storyId.peerId, storyId: storyId.id)
+            } else {
+                completion(nil)
+            }
         } else {
             var visiblePeerId: EnginePeer.Id?
             if let controller = self.rootController.topViewController as? ChatControllerImpl, controller.chatLocation.peerId == peerId, controller.chatLocation.threadId == threadId {
@@ -987,6 +1026,7 @@ final class AuthorizedApplicationContext {
                     isOutgoingMessage
                 ).start(next: { peer, isOutgoingMessage in
                     guard let peer = peer else {
+                        completion(nil)
                         return
                     }
                     
@@ -1015,10 +1055,17 @@ final class AuthorizedApplicationContext {
                             payload: nil,
                             verifyAgeCompletion: nil
                         )
+                        completion(nil)
                     } else {
-                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: alwaysKeepMessageId || isOutgoingMessage ? messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) } : nil, activateInput: activateInput ? .text : nil))
+                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: alwaysKeepMessageId || isOutgoingMessage ? messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) } : nil, activateInput: activateInput ? .text : nil, completion: { controller in
+                            completion(controller)
+                        }, chatListCompletion: { controller in
+                            completion(controller)
+                        }))
                     }
                 })
+            } else {
+                completion(nil)
             }
         }
     }
@@ -1035,7 +1082,12 @@ final class AuthorizedApplicationContext {
             return
         }
         if let controller = madgramControllerForDeepLink(context: self.context, url: url) {
-            self.rootController.pushViewController(controller)
+            let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
+            MadLock.requireSection(.lockSettings, strings: strings, completion: { [weak self] success in
+                if success {
+                    self?.rootController.pushViewController(controller)
+                }
+            })
             return
         }
         if url.scheme?.lowercased() == "mad" {

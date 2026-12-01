@@ -317,6 +317,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                         let myCopyProtectionEnabled = (userFullFlags2 & (1 << 23)) != 0
                                         let copyProtectionEnabled = (userFullFlags2 & (1 << 24)) != 0
                                         let unofficialSecurityRisk = (userFullFlags2 & (1 << 26)) != 0
+                                        let wallpaperOverridden = (userFullFlags & (1 << 28)) != 0
                                     
                                         var flags: CachedUserFlags = previous.flags
                                         if premiumRequired && peerId != accountPeerId {
@@ -368,6 +369,11 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                             flags.insert(.unofficialSecurityRisk)
                                         } else {
                                             flags.remove(.unofficialSecurityRisk)
+                                        }
+                                        if wallpaperOverridden {
+                                            flags.insert(.wallpaperOverridden)
+                                        } else {
+                                            flags.remove(.wallpaperOverridden)
                                         }
                                     
                                         let callsPrivate = (userFullFlags & (1 << 5)) != 0
@@ -474,6 +480,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                             }
                                         }
                                     
+                                        MadPeerMemory.shared.observeBio(peerId: peerId, previous: previous.about, updated: userFullAbout)
                                         return previous.withUpdatedAbout(userFullAbout)
                                             .withUpdatedBotInfo(botInfo)
                                             .withUpdatedEditableBotInfo(editableBotInfo)
@@ -517,6 +524,12 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                             .withUpdatedNote(mappedNote)
                                             .withUpdatedWalletCard(userFullData.walletCard.map(WalletCard.init(apiCard:)))
                                             .withUpdatedShareTheme(userFullData.shareTheme.flatMap(TelegramShareTheme.init(apiShareTheme:)) ?? .default)
+                                            #if TELEGRAM_BOT_PROFILE_WIDGET_API
+                                            .withUpdatedBotProfileWidget(userFullData.botProfileWidget.map(BotProfileWidget.init(apiWidget:)))
+                                            #else
+                                            // Parked: a widget cached before is dropped at the next refresh.
+                                            .withUpdatedBotProfileWidget(nil)
+                                            #endif
                                             .withUpdatedBotManagerId(botManagerId.flatMap { PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value($0)) })
                                 }
                             })
@@ -693,7 +706,12 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                     case let .channelFull(channelFullData):
                                         let notifySettings = channelFullData.notifySettings
                                         transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
-                                    case .chatFull, .communityFull:
+                                    case let .communityFull(communityFullData):
+                                        // Optional (flags.3): without it the stored settings stay as they are.
+                                        if let notifySettings = communityFullData.notifySettings {
+                                            transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
+                                        }
+                                    case .chatFull:
                                         break
                                     }
                                     

@@ -420,3 +420,341 @@ private final class PeerInfoScreenMadAccountItemNode: PeerInfoScreenItemNode {
         return height
     }
 }
+
+final class PeerInfoScreenMadActivityItem: PeerInfoScreenItem {
+    enum Content: Equatable {
+        case music(MadLinksActivity.Music)
+        case game(MadLinksActivity.Game)
+
+        var platform: String {
+            switch self {
+            case let .music(music):
+                return music.platform
+            case let .game(game):
+                return game.platform
+            }
+        }
+
+        var url: String? {
+            switch self {
+            case let .music(music):
+                return music.url
+            case let .game(game):
+                return game.url
+            }
+        }
+
+        var artwork: String? {
+            switch self {
+            case let .music(music):
+                return music.artwork
+            case let .game(game):
+                return game.artwork
+            }
+        }
+    }
+
+    let id: AnyHashable
+    let content: Content
+    let action: (() -> Void)?
+
+    init(id: AnyHashable, content: Content, action: (() -> Void)?) {
+        self.id = id
+        self.content = content
+        self.action = action
+    }
+
+    func node() -> PeerInfoScreenItemNode {
+        return PeerInfoScreenMadActivityItemNode()
+    }
+}
+
+private final class PeerInfoScreenMadActivityItemNode: PeerInfoScreenItemNode {
+    private let selectionNode: PeerInfoScreenSelectableBackgroundNode
+    private let maskNode: ASImageNode
+    private let artworkNode: ASImageNode
+    private var artworkKey: String?
+    private let eyebrowNode: ImmediateTextNode
+    private let titleNode: ImmediateTextNode
+    private let subtitleNode: ImmediateTextNode
+    private let platformNode: ASImageNode
+    private var platformKey: String?
+    private let arrowNode: ASImageNode
+    private let bottomSeparatorNode: ASDisplayNode
+    private let activateArea: AccessibilityAreaNode
+    private let elapsedNode: ImmediateTextNode
+    private let durationNode: ImmediateTextNode
+    private let trackNode: ASDisplayNode
+    private let fillNode: ASDisplayNode
+
+    private var item: PeerInfoScreenMadActivityItem?
+    private var timeline: MadLinksActivity.Timeline?
+    private var timelineTimer: Foundation.Timer?
+    private var timelineLayout: (barFrame: CGRect, elapsedX: CGFloat, centerY: CGFloat, color: UIColor)?
+
+    override init() {
+        var bringToFrontForHighlightImpl: (() -> Void)?
+        self.selectionNode = PeerInfoScreenSelectableBackgroundNode(bringToFrontForHighlight: {
+            bringToFrontForHighlightImpl?()
+        })
+
+        self.maskNode = ASImageNode()
+        self.maskNode.isUserInteractionEnabled = false
+
+        self.artworkNode = ASImageNode()
+        self.artworkNode.displaysAsynchronously = false
+        self.artworkNode.isUserInteractionEnabled = false
+        self.artworkNode.contentMode = .scaleAspectFill
+
+        self.eyebrowNode = ImmediateTextNode()
+        self.eyebrowNode.displaysAsynchronously = false
+        self.eyebrowNode.isUserInteractionEnabled = false
+        self.eyebrowNode.maximumNumberOfLines = 1
+
+        self.titleNode = ImmediateTextNode()
+        self.titleNode.displaysAsynchronously = false
+        self.titleNode.isUserInteractionEnabled = false
+        self.titleNode.maximumNumberOfLines = 1
+
+        self.subtitleNode = ImmediateTextNode()
+        self.subtitleNode.displaysAsynchronously = false
+        self.subtitleNode.isUserInteractionEnabled = false
+        self.subtitleNode.maximumNumberOfLines = 1
+
+        self.platformNode = ASImageNode()
+        self.platformNode.displaysAsynchronously = false
+        self.platformNode.isUserInteractionEnabled = false
+
+        self.arrowNode = ASImageNode()
+        self.arrowNode.isLayerBacked = true
+        self.arrowNode.displaysAsynchronously = false
+        self.arrowNode.isUserInteractionEnabled = false
+
+        self.bottomSeparatorNode = ASDisplayNode()
+        self.bottomSeparatorNode.isLayerBacked = true
+
+        self.activateArea = AccessibilityAreaNode()
+
+        self.elapsedNode = ImmediateTextNode()
+        self.elapsedNode.displaysAsynchronously = false
+        self.elapsedNode.isUserInteractionEnabled = false
+
+        self.durationNode = ImmediateTextNode()
+        self.durationNode.displaysAsynchronously = false
+        self.durationNode.isUserInteractionEnabled = false
+
+        self.trackNode = ASDisplayNode()
+        self.trackNode.isLayerBacked = true
+        self.trackNode.cornerRadius = 1.5
+
+        self.fillNode = ASDisplayNode()
+        self.fillNode.isLayerBacked = true
+        self.fillNode.cornerRadius = 1.5
+
+        super.init()
+
+        bringToFrontForHighlightImpl = { [weak self] in
+            self?.bringToFrontForHighlight?()
+        }
+
+        self.addSubnode(self.bottomSeparatorNode)
+        self.addSubnode(self.selectionNode)
+        self.addSubnode(self.maskNode)
+        self.addSubnode(self.artworkNode)
+        self.addSubnode(self.eyebrowNode)
+        self.addSubnode(self.titleNode)
+        self.addSubnode(self.subtitleNode)
+        self.addSubnode(self.platformNode)
+        self.addSubnode(self.arrowNode)
+        self.addSubnode(self.trackNode)
+        self.addSubnode(self.fillNode)
+        self.addSubnode(self.elapsedNode)
+        self.addSubnode(self.durationNode)
+        self.addSubnode(self.activateArea)
+    }
+
+    deinit {
+        self.timelineTimer?.invalidate()
+    }
+
+    private func updateTimelineProgress() {
+        guard let timeline = self.timeline, let layout = self.timelineLayout else {
+            return
+        }
+        let position = timeline.position(at: Date().timeIntervalSince1970)
+        let fraction = timeline.duration > 0.0 ? CGFloat(position / timeline.duration) : 0.0
+        self.fillNode.frame = CGRect(origin: layout.barFrame.origin, size: CGSize(width: max(layout.barFrame.height, floorToScreenPixels(layout.barFrame.width * fraction)), height: layout.barFrame.height))
+        self.elapsedNode.attributedText = NSAttributedString(string: MadLinksActivity.Timeline.format(position), font: Font.with(size: 11.0, traits: .monospacedNumbers), textColor: layout.color)
+        let elapsedSize = self.elapsedNode.updateLayout(CGSize(width: 80.0, height: 20.0))
+        self.elapsedNode.frame = CGRect(origin: CGPoint(x: layout.elapsedX, y: floorToScreenPixels(layout.centerY - elapsedSize.height / 2.0)), size: elapsedSize)
+        if position >= timeline.duration {
+            self.timelineTimer?.invalidate()
+            self.timelineTimer = nil
+        }
+    }
+
+    override func update(context: AccountContext, width: CGFloat, safeInsets: UIEdgeInsets, presentationData: PresentationData, item: PeerInfoScreenItem, topItem: PeerInfoScreenItem?, bottomItem: PeerInfoScreenItem?, hasCorners: Bool, transition: ContainedViewLayoutTransition) -> CGFloat {
+        guard let item = item as? PeerInfoScreenMadActivityItem else {
+            return 10.0
+        }
+
+        self.item = item
+        self.selectionNode.pressed = item.action
+
+        let theme = presentationData.theme
+        let strings = presentationData.strings.localFeatures.more.accounts
+        let contentHeight: CGFloat = 76.0
+        var timeline: MadLinksActivity.Timeline?
+        if case let .music(music) = item.content {
+            timeline = music.timeline
+        }
+        let height: CGFloat = timeline == nil ? contentHeight : contentHeight + 18.0
+        let sideInset: CGFloat = 16.0 + safeInsets.left
+        let artworkSize: CGFloat = 56.0
+        let platformSize: CGFloat = 28.0
+        let platform = item.content.platform
+        let platformName = MadLinksPlatformInfo.name(platform)
+
+        let eyebrow: String
+        let title: String
+        let subtitle: String
+        switch item.content {
+        case let .music(music):
+            eyebrow = strings.nowListening
+            title = music.title
+            if !music.artist.isEmpty {
+                subtitle = music.artist
+            } else if let album = music.album, !album.isEmpty {
+                subtitle = album
+            } else {
+                subtitle = platformName
+            }
+        case let .game(game):
+            if let startedAt = game.startedAt {
+                let minutes = max(0, Int((Int64(Date().timeIntervalSince1970) - startedAt) / 60))
+                eyebrow = strings.playingFor(minutes)
+            } else {
+                eyebrow = strings.nowPlaying
+            }
+            title = game.name
+            subtitle = platformName
+        }
+
+        self.eyebrowNode.attributedText = NSAttributedString(string: eyebrow, font: Font.semibold(13.0), textColor: theme.list.itemAccentColor)
+        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(presentationData.listsFontSize.itemListBaseFontSize), textColor: theme.list.itemPrimaryTextColor)
+        self.subtitleNode.attributedText = NSAttributedString(string: subtitle, font: Font.regular(14.0), textColor: theme.list.itemSecondaryTextColor)
+        self.activateArea.accessibilityLabel = eyebrow
+        self.activateArea.accessibilityValue = "\(title), \(subtitle)"
+
+        if self.platformKey != platform {
+            self.platformKey = platform
+            MadLinksUI.setIcon(platform: platform, apply: { [weak self] image in
+                if self?.platformKey == platform {
+                    self?.platformNode.image = image
+                }
+            })
+        }
+
+        let artwork = item.content.artwork
+        let artworkKey = artwork ?? "platform:\(platform)"
+        if self.artworkKey != artworkKey {
+            self.artworkKey = artworkKey
+            if let artwork {
+                self.artworkNode.image = MadLinksArtwork.shared.cached(url: artwork) ?? MadLinksUI.icon(platform)
+                MadLinksArtwork.shared.load(url: artwork, completion: { [weak self] image in
+                    if let image, self?.artworkKey == artworkKey {
+                        self?.artworkNode.image = image
+                    }
+                })
+            } else {
+                MadLinksUI.setIcon(platform: platform, apply: { [weak self] image in
+                    if self?.artworkKey == artworkKey {
+                        self?.artworkNode.image = image
+                    }
+                })
+            }
+        }
+
+        self.arrowNode.image = item.content.url == nil ? nil : MadLinksUI.externalArrowImage(color: theme.list.itemSecondaryTextColor)
+        let arrowSize = self.arrowNode.image?.size ?? CGSize()
+        let arrowX = width - 18.0 - arrowSize.width - safeInsets.right
+        let platformX = (self.arrowNode.image == nil ? width - 16.0 - safeInsets.right : arrowX - 12.0) - platformSize
+
+        let textLeft = sideInset + artworkSize + 12.0
+        let textWidth = max(1.0, platformX - 10.0 - textLeft)
+        let eyebrowSize = self.eyebrowNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+        let titleSize = self.titleNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+        let subtitleSize = self.subtitleNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+
+        transition.updateFrame(node: self.artworkNode, frame: CGRect(x: sideInset, y: floorToScreenPixels((contentHeight - artworkSize) / 2.0), width: artworkSize, height: artworkSize))
+        let textHeight = eyebrowSize.height + titleSize.height + subtitleSize.height + 2.0
+        var textY = floorToScreenPixels((contentHeight - textHeight) / 2.0)
+        transition.updateFrame(node: self.eyebrowNode, frame: CGRect(origin: CGPoint(x: textLeft, y: textY), size: eyebrowSize))
+        textY += eyebrowSize.height + 1.0
+        transition.updateFrame(node: self.titleNode, frame: CGRect(origin: CGPoint(x: textLeft, y: textY), size: titleSize))
+        textY += titleSize.height + 1.0
+        transition.updateFrame(node: self.subtitleNode, frame: CGRect(origin: CGPoint(x: textLeft, y: textY), size: subtitleSize))
+        transition.updateFrame(node: self.platformNode, frame: CGRect(x: platformX, y: floorToScreenPixels((contentHeight - platformSize) / 2.0), width: platformSize, height: platformSize))
+        if self.arrowNode.image != nil {
+            transition.updateFrame(node: self.arrowNode, frame: CGRect(origin: CGPoint(x: arrowX, y: floorToScreenPixels((contentHeight - arrowSize.height) / 2.0)), size: arrowSize))
+        }
+
+        self.timeline = timeline
+        if let timeline {
+            let timeColor = theme.list.itemSecondaryTextColor
+            self.durationNode.attributedText = NSAttributedString(string: MadLinksActivity.Timeline.format(timeline.duration), font: Font.with(size: 11.0, traits: .monospacedNumbers), textColor: timeColor)
+            let durationSize = self.durationNode.updateLayout(CGSize(width: 80.0, height: 20.0))
+            let labelWidth = max(durationSize.width, 30.0)
+            let rightEdge = width - 16.0 - safeInsets.right
+            let centerY = contentHeight + 4.0
+            self.durationNode.frame = CGRect(origin: CGPoint(x: rightEdge - durationSize.width, y: floorToScreenPixels(centerY - durationSize.height / 2.0)), size: durationSize)
+            let barLeft = sideInset + labelWidth + 8.0
+            let barFrame = CGRect(x: barLeft, y: floorToScreenPixels(centerY - 1.5), width: max(1.0, rightEdge - labelWidth - 8.0 - barLeft), height: 3.0)
+            self.trackNode.frame = barFrame
+            self.trackNode.backgroundColor = theme.list.itemSecondaryTextColor.withAlphaComponent(0.25)
+            self.fillNode.backgroundColor = theme.list.itemAccentColor
+            self.timelineLayout = (barFrame, sideInset, centerY, timeColor)
+            self.trackNode.isHidden = false
+            self.fillNode.isHidden = false
+            self.elapsedNode.isHidden = false
+            self.durationNode.isHidden = false
+            self.updateTimelineProgress()
+            if self.timelineTimer == nil && timeline.position(at: Date().timeIntervalSince1970) < timeline.duration {
+                let timer = Foundation.Timer(timeInterval: 1.0, repeats: true, block: { [weak self] _ in
+                    self?.updateTimelineProgress()
+                })
+                RunLoop.main.add(timer, forMode: .common)
+                self.timelineTimer = timer
+            }
+        } else {
+            self.timelineTimer?.invalidate()
+            self.timelineTimer = nil
+            self.timelineLayout = nil
+            self.trackNode.isHidden = true
+            self.fillNode.isHidden = true
+            self.elapsedNode.isHidden = true
+            self.durationNode.isHidden = true
+        }
+
+        let hasCorners = hasCorners && (topItem == nil || bottomItem == nil)
+        let hasTopCorners = hasCorners && topItem == nil
+        let hasBottomCorners = hasCorners && bottomItem == nil
+
+        self.maskNode.image = hasCorners ? PresentationResourcesItemList.cornersImage(theme, top: hasTopCorners, bottom: hasBottomCorners, glass: true) : nil
+        self.maskNode.frame = CGRect(origin: CGPoint(x: safeInsets.left, y: 0.0), size: CGSize(width: width - safeInsets.left - safeInsets.right, height: height))
+        self.bottomSeparatorNode.isHidden = hasBottomCorners
+        self.bottomSeparatorNode.backgroundColor = theme.list.itemBlocksSeparatorColor
+
+        let highlightNodeOffset: CGFloat = topItem == nil ? 0.0 : UIScreenPixel
+        self.selectionNode.update(size: CGSize(width: width, height: height + highlightNodeOffset), theme: theme, transition: transition)
+        transition.updateFrame(node: self.selectionNode, frame: CGRect(origin: CGPoint(x: 0.0, y: -highlightNodeOffset), size: CGSize(width: width, height: height + highlightNodeOffset)))
+
+        transition.updateFrame(node: self.bottomSeparatorNode, frame: CGRect(origin: CGPoint(x: textLeft, y: height - UIScreenPixel), size: CGSize(width: width - textLeft - PeerInfoClassicMetrics.separatorRightInset - safeInsets.right, height: UIScreenPixel)))
+        transition.updateAlpha(node: self.bottomSeparatorNode, alpha: bottomItem == nil ? 0.0 : 1.0)
+
+        self.activateArea.applyPeerInfoRowAction(item.action)
+        self.activateArea.frame = CGRect(origin: CGPoint(x: safeInsets.left, y: 0.0), size: CGSize(width: width - safeInsets.left - safeInsets.right, height: height))
+
+        return height
+    }
+}

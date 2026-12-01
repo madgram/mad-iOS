@@ -156,14 +156,14 @@ func inputTextPanelStateForChatPresentationInterfaceState(_ chatPresentationInte
     switch chatPresentationInterfaceState.inputMode {
         case .media:
             accessoryItems.append(.input(isEnabled: true, inputMode: .keyboard))
-            return ChatTextInputPanelState(accessoryItems: accessoryItems, contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
+            return ChatTextInputPanelState(accessoryItems: madFilterAccessoryItems(accessoryItems), contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
         case .inputButtons:
             return ChatTextInputPanelState(accessoryItems: [.botInput(isEnabled: true, inputMode: .keyboard)], contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
         case .none, .text:
             if let _ = chatPresentationInterfaceState.interfaceState.editMessage {
                 accessoryItems.append(.input(isEnabled: true, inputMode: .emoji))
                 
-                return ChatTextInputPanelState(accessoryItems: accessoryItems, contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
+                return ChatTextInputPanelState(accessoryItems: madFilterAccessoryItems(accessoryItems), contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
             } else {
                 var accessoryItems: [ChatTextInputAccessoryItem] = []
                 var isTextEmpty = chatPresentationInterfaceState.interfaceState.composeInputState.isEmpty
@@ -271,7 +271,25 @@ func inputTextPanelStateForChatPresentationInterfaceState(_ chatPresentationInte
                     accessoryItems.append(.botInput(isEnabled: true, inputMode: .bot))
                 }
                 
-                return ChatTextInputPanelState(accessoryItems: accessoryItems, contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
+                return ChatTextInputPanelState(accessoryItems: madFilterAccessoryItems(accessoryItems), contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
             }
+    }
+}
+
+private func madFilterAccessoryItems(_ items: [ChatTextInputAccessoryItem]) -> [ChatTextInputAccessoryItem] {
+    let settings = InterfaceTuningSettingsStore.shared.cached
+    return items.filter { item in
+        switch item.key {
+        case .commands, .botInput:
+            return !settings.hideCommandsButton
+        case .messageAutoremoveTimeout:
+            return !settings.hideAutoremoveButton
+        case .scheduledMessages:
+            return !settings.hideScheduledButton
+        case .input:
+            return !settings.hideStickerButton
+        default:
+            return true
+        }
     }
 }

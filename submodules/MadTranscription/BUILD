@@ -12,6 +12,8 @@ swift_library(
         "//submodules/Media/LocalAudioTranscription",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TelegramCore",
+        "//submodules/TelegramUIPreferences",
+        "//submodules/MadgramText",
     ],
     visibility = [
         "//visibility:public",

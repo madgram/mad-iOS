@@ -48,34 +48,18 @@ final class MadLinksConnector: NSObject, ASWebAuthenticationPresentationContextP
         MadLinksUI.toast(controller, context: self.context, text: text)
     }
 
-    private func askClientId(_ platform: MadLinksPlatform, error: Bool = false, linked: @escaping () -> Void) {
+    private func askClientId(_ platform: MadLinksPlatform, linked: @escaping () -> Void) {
         let redirect = MadLinksConfig.baseUrl.appendingPathComponent("api/v1/connect/\(platform.id)/callback").absoluteString
-        let message = (error ? self.strings.clientIdInvalid + "\n\n" : "") + self.strings.clientIdText(redirect)
-        let alert = UIAlertController(title: self.strings.clientIdTitle(platform.name), message: message, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "Client ID"
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.text = MadLinksClientIds.get(platform.id)
-        }
-        alert.addAction(UIAlertAction(title: self.strings.clientIdCopyRedirect, style: .default, handler: { [weak self] _ in
-            UIPasteboard.general.string = redirect
-            self?.askClientId(platform, linked: linked)
-        }))
-        alert.addAction(UIAlertAction(title: self.strings.clientIdCancel, style: .cancel))
-        alert.addAction(UIAlertAction(title: self.strings.clientIdContinue, style: .default, handler: { [weak self, weak alert] _ in
-            guard let self else {
-                return
-            }
-            let value = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard MadLinksParsing.isValidClientId(value) else {
-                self.askClientId(platform, error: true, linked: linked)
-                return
-            }
+        let theme = self.context.sharedContext.currentPresentationData.with { $0 }.theme
+        let sheet = MadClientIdSheet(theme: theme, strings: self.strings, platformName: platform.name, redirect: redirect, initialValue: MadLinksClientIds.get(platform.id), isValid: { MadLinksParsing.isValidClientId($0) }, submit: { [weak self] value in
             MadLinksClientIds.set(value, for: platform.id)
-            self.connect(platform, clientId: value, linked: linked)
-        }))
-        self.controller?.view.window?.rootViewController?.present(alert, animated: true)
+            self?.connect(platform, clientId: value, linked: linked)
+        })
+        var presenter = self.controller?.view.window?.rootViewController
+        while let next = presenter?.presentedViewController {
+            presenter = next
+        }
+        presenter?.present(sheet, animated: true)
     }
 
     private func connect(_ platform: MadLinksPlatform, clientId: String?, linked: @escaping () -> Void) {
@@ -122,7 +106,16 @@ final class MadLinksConnector: NSObject, ASWebAuthenticationPresentationContextP
         switch MadLinksParsing.connectResult(url) {
         case .linked:
             linked()
-        case .failed, .unknown:
+        case let .failed(reason):
+            if reason == "not_registered" {
+                self.toast(self.strings.linkNotRegistered)
+                return
+            }
+            if platform.needsClientId {
+                MadLinksClientIds.set(nil, for: platform.id)
+            }
+            self.toast(self.strings.linkFailed)
+        case .unknown:
             if platform.needsClientId {
                 MadLinksClientIds.set(nil, for: platform.id)
             }
@@ -136,6 +129,12 @@ final class MadLinksConnector: NSObject, ASWebAuthenticationPresentationContextP
 }
 
 enum MadLinksClientIds {
+    static func removeAll() {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("madgram.links.clientId.") {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
     private static func key(_ platform: String) -> String {
         return "madgram.links.clientId.\(platform)"
     }

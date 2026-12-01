@@ -19,6 +19,7 @@ swift_library(
         "//submodules/Markdown:Markdown",
         "//submodules/TelegramPresentationData:TelegramPresentationData",
         "//submodules/AccountContext:AccountContext",
+        "//submodules/AccountUtils:AccountUtils",
         "//submodules/CountrySelectionUI:CountrySelectionUI",
         "//submodules/PhoneNumberFormat:PhoneNumberFormat",
         "//submodules/LegacyComponents:LegacyComponents",
@@ -48,6 +49,8 @@ swift_library(
         "//submodules/Utils/DeviceModel",
         "//submodules/PresentationDataUtils",
         "//submodules/TelegramUI/Components/GlassBarButtonComponent",
+        "//submodules/ComponentFlow",
+        "//submodules/TelegramUI/Components/AlertComponent",
     ],
     visibility = [
         "//visibility:public",

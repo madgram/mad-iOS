@@ -7,6 +7,7 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import ItemListUI
 import AccountContext
+import AuthorizationUI
 import UndoUI
 import MadgramText
 import MadLockUI
@@ -93,13 +94,13 @@ private enum MadSimpleEntry: ItemListNodeEntry {
     }
 }
 
-private func madSimpleController(context: AccountContext, title: @escaping (MadgramMoreFeatureStrings) -> String, arguments: MadSimpleArguments, entries: Signal<[MadSimpleEntry], NoError>) -> ItemListController {
+private func madSimpleController(context: AccountContext, title: @escaping (LocalFeatureStrings) -> String, arguments: MadSimpleArguments, entries: Signal<[MadSimpleEntry], NoError>) -> ItemListController {
     let signal = combineLatest(context.sharedContext.presentationData, entries)
     |> map { presentationData, entries -> (ItemListControllerState, (ItemListNodeState, Any)) in
         return (
             ItemListControllerState(
                 presentationData: ItemListPresentationData(presentationData),
-                title: .text(title(presentationData.strings.localFeatures.more)),
+                title: .text(title(presentationData.strings.localFeatures)),
                 leftNavigationButton: nil,
                 rightNavigationButton: nil,
                 backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back),
@@ -112,6 +113,35 @@ private func madSimpleController(context: AccountContext, title: @escaping (Madg
         )
     }
     return ItemListController(context: context, state: signal)
+}
+
+func madSessionsController(context: AccountContext) -> ViewController {
+    weak var controller: ItemListController?
+    let arguments = MadSimpleArguments(action: { id in
+        guard let controller else {
+            return
+        }
+        switch id {
+        case 0:
+            presentMadSessionExport(context: context, from: controller)
+        case 1:
+            presentMadSessionImport(context: context.sharedContext, from: controller)
+        default:
+            break
+        }
+    })
+    let entries = context.sharedContext.presentationData
+    |> map { presentationData -> [MadSimpleEntry] in
+        let strings = presentationData.strings.localFeatures.sessions
+        return [
+            .action(0, 0, strings.export, "", false),
+            .action(1, 0, strings.import, "", false),
+            .info(2, 0, strings.info)
+        ]
+    }
+    let result = madSimpleController(context: context, title: { $0.sessions.title }, arguments: arguments, entries: entries)
+    controller = result
+    return result
 }
 
 func madHiddenRulesController(context: AccountContext) -> ViewController {
@@ -136,7 +166,7 @@ func madHiddenRulesController(context: AccountContext) -> ViewController {
             .info(1, 0, info)
         ]
     }
-    return madSimpleController(context: context, title: { $0.hiddenRules }, arguments: arguments, entries: entries)
+    return madSimpleController(context: context, title: { $0.more.hiddenRules }, arguments: arguments, entries: entries)
 }
 
 enum MadPeerListKind {
@@ -271,14 +301,14 @@ func madPeerListController(context: AccountContext, kind: MadPeerListKind) -> Vi
         entries.append(.info(100000, 0, info))
         return entries
     }
-    let controller = madSimpleController(context: context, title: { more in
+    let controller = madSimpleController(context: context, title: { strings in
         switch kind {
         case .aliases:
-            return more.localNames
+            return strings.more.localNames
         case .lockedChats:
-            return more.lockedChats
+            return strings.more.lockedChats
         case .presence:
-            return more.presenceWatched
+            return strings.more.presenceWatched
         }
     }, arguments: arguments, entries: entries)
     presentController = { [weak controller] c in
@@ -339,7 +369,7 @@ func madLocalPasswordController(context: AccountContext) -> ViewController {
         entries.append(.info(4, 1, more.localPasswordInfo))
         return entries
     }
-    return madSimpleController(context: context, title: { $0.localPassword }, arguments: arguments, entries: entries)
+    return madSimpleController(context: context, title: { $0.more.localPassword }, arguments: arguments, entries: entries)
 }
 
 func madTopViewController() -> UIViewController? {
@@ -404,6 +434,8 @@ enum MadSettingsBackup {
         MadStores.peerAliases.reload()
         MadStores.lockedChats.reload()
         MadStores.presenceWatched.reload()
+        MadStores.mutedSenders.reload()
+        MadStores.hiddenFolders.reload()
         return true
     }
 }

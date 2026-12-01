@@ -149,6 +149,11 @@ public actor MadLinksSession {
         }
     }
 
+    public func forget() {
+        self.token = nil
+        MadLinksKeychain.store(account: self.keychainAccount, token: nil)
+    }
+
     private func invalidate(token: String) {
         if self.token == token {
             self.token = nil
@@ -200,7 +205,7 @@ public actor MadLinksSession {
         if let result = try? await madLinksAwait(simple, mapError: { _ in MadLinksError.authFailed }), let initData = MadLinksParsing.initData(fromWebAppUrl: result.url) {
             return initData
         }
-        let main = engine.messages.requestMainWebView(peerId: botId, botId: botId, source: .generic, themeParams: nil)
+        let main = engine.messages.requestMainWebView(peerId: botId, botId: botId, source: .generic, themeParams: nil, compact: false, fullscreen: false)
         let result = try await madLinksAwait(main, mapError: { _ in MadLinksError.authFailed })
         guard let initData = MadLinksParsing.initData(fromWebAppUrl: result.url) else {
             throw MadLinksError.authFailed

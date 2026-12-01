@@ -319,6 +319,7 @@
 		<string>location</string>
 		<string>remote-notification</string>
 		<string>voip</string>
+		<string>screen-capture</string>
 	</array>
 	<key>UIDeviceFamily</key>
 	<array>
@@ -367,7 +368,7 @@
 			<string>Telegram iOS Color Theme File</string>
 			<key>UTTypeIconFiles</key>
 			<array>
-				<string>BlueIcon@3x.png</string>
+				<string>MadDefault@3x.png</string>
 			</array>
 			<key>UTTypeIdentifier</key>
 			<string>org.telegram.Telegram-iOS.theme</string>

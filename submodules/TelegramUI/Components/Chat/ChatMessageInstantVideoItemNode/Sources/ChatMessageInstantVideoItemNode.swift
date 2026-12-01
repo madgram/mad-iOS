@@ -236,8 +236,8 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
         }
         if let item = self.item {
             let _ = item
-            replyRecognizer.allowBothDirections = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
-            self.view.disablesInteractiveTransitionGestureRecognizer = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
+            replyRecognizer.allowBothDirections = ChatSwipeToReplyRecognizer.madAllowsRightSwipe()
+            self.view.disablesInteractiveTransitionGestureRecognizer = ChatSwipeToReplyRecognizer.madAllowsRightSwipe()
         }
         self.replyRecognizer = replyRecognizer
         self.view.addGestureRecognizer(replyRecognizer)
@@ -386,7 +386,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     }
                 }
                 
-                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected() {
+                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected() || item.message.containsSecretMedia {
                     needsShareButton = false
                 }
             }
@@ -673,11 +673,13 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     strongSelf.appliedCurrentlyPlaying = isPlaying
                     strongSelf.appliedAutomaticDownload = automaticDownload
                     
-                    strongSelf.replyRecognizer?.allowBothDirections = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
-                    strongSelf.view.disablesInteractiveTransitionGestureRecognizer = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
+                    strongSelf.replyRecognizer?.allowBothDirections = ChatSwipeToReplyRecognizer.madAllowsRightSwipe()
+                    strongSelf.view.disablesInteractiveTransitionGestureRecognizer = ChatSwipeToReplyRecognizer.madAllowsRightSwipe()
                     
                     strongSelf.updateAccessibilityData(accessibilityData)
-                                        
+
+                    strongSelf.updateAttachedDateHeader(hasDate: dateHeaderAtBottom.hasDate, hasPeer: dateHeaderAtBottom.hasTopic)
+
                     let videoLayoutData: ChatMessageInstantVideoItemLayoutData
                     if incoming {
                         videoLayoutData = .constrained(left: 0.0, right: max(0.0, availableContentWidth - videoFrame.width))
@@ -1024,8 +1026,10 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                                     return
                                 }
                             }
+                            item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                             item.controllerInteraction.navigateToMessage(item.message.id, sourceMessageId, NavigateToMessageParams(timestamp: nil, quote: nil))
                         } else if let peer = forwardInfo.source ?? forwardInfo.author {
+                            item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                             item.controllerInteraction.openPeer(EnginePeer(peer), peer is TelegramUser ? .info(nil) : .chat(textInputState: nil, subject: nil, peekData: nil), nil, .default)
                         } else if let _ = forwardInfo.authorSignature {
                             item.controllerInteraction.displayMessageTooltip(item.message.id, item.presentationData.strings.Conversation_ForwardAuthorHiddenTooltip, false, forwardInfoNode, nil)
@@ -1179,7 +1183,9 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                             case .none:
                                 break
                             case .reply:
-                                item.controllerInteraction.setupReply(item.message.id)
+                                if item.controllerInteraction.madSwipeAction?(item.message, translation.x > 0.0) != true {
+                                    item.controllerInteraction.setupReply(item.message.id)
+                                }
                             }
                         }
                     }

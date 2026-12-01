@@ -25,6 +25,7 @@ import ItemListUI
 import StarsWithdrawalScreen
 import PremiumDiamondComponent
 import StatisticsUI
+import PresentationDataUtils
 import EdgeEffect
 
 private let initialSubscriptionsDisplayedLimit: Int32 = 3
@@ -169,7 +170,6 @@ final class StarsTransactionsScreenComponent: Component {
         private var incomingTransactionsContext: StarsTransactionsContext?
         private var outgoingTransactionsContext: StarsTransactionsContext?
         
-        private var cachedChevronImage: (UIImage, PresentationTheme)?
                 
         override init(frame: CGRect) {
             self.scrollContainerView = UIView()
@@ -764,46 +764,13 @@ final class StarsTransactionsScreenComponent: Component {
                 contentHeight += 31.0
             }
             
-            let termsFont = Font.regular(13.0)
-            let termsTextColor = environment.theme.list.freeTextColor
-            let termsMarkdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: termsFont, textColor: termsTextColor), bold: MarkdownAttributeSet(font: termsFont, textColor: termsTextColor), link: MarkdownAttributeSet(font: termsFont, textColor: environment.theme.list.itemAccentColor), linkAttribute: { contents in
-                return (TelegramTextAttributes.URL, contents)
-            })
-            
-            let balanceInfoRawString = environment.strings.Ton_WithdrawViaFragment_Info
-            let balanceInfoString = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(balanceInfoRawString, attributes: termsMarkdownAttributes, textAlignment: .natural))
-            if self.cachedChevronImage == nil || self.cachedChevronImage?.1 !== environment.theme {
-                self.cachedChevronImage = (generateTintedImage(image: UIImage(bundleImageName: "Contact List/SubtitleArrow"), color: environment.theme.list.itemAccentColor)!, environment.theme)
-            }
-            if let range = balanceInfoString.string.range(of: ">"), let chevronImage = self.cachedChevronImage?.0 {
-                balanceInfoString.addAttribute(.attachment, value: chevronImage, range: NSRange(range, in: balanceInfoString.string))
-            }
-            
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 })
             let balanceSize = self.balanceView.update(
                 transition: .immediate,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
                     style: .glass,
                     header: nil,
-                    footer: component.starsContext.ton ? AnyComponent(MultilineTextComponent(
-                        text: .plain(balanceInfoString),
-                        maximumNumberOfLines: 0,
-                        highlightColor: environment.theme.list.itemAccentColor.withAlphaComponent(0.1),
-                        highlightInset: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: -8.0),
-                        highlightAction: { attributes in
-                            if let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] {
-                                return NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)
-                            } else {
-                                return nil
-                            }
-                        },
-                        tapAction: { [weak self] attributes, _ in
-                            if let controller = self?.controller?() as? StarsTransactionsScreen, let navigationController = controller.navigationController as? NavigationController {
-                                component.context.sharedContext.openExternalUrl(context: component.context, urlContext: .generic, url: component.starsContext.ton ? environment.strings.Ton_WithdrawViaFragment_Info_URL : environment.strings.Stars_BotRevenue_Withdraw_Info_URL, forceExternal: false, presentationData: presentationData, navigationController: navigationController, dismissInput: {})
-                            }
-                        }
-                    )) : nil,
+                    footer: nil,
                     items: [AnyComponentWithIdentity(id: 0, component: AnyComponent(
                         StarsBalanceComponent(
                             theme: environment.theme,
@@ -811,49 +778,21 @@ final class StarsTransactionsScreenComponent: Component {
                             dateTimeFormat: environment.dateTimeFormat,
                             count: self.starsState?.balance ?? StarsAmount.zero,
                             currency: component.starsContext.ton ? .ton : .stars,
-                            rate: nil,
-                            actionTitle: component.starsContext.ton ? environment.strings.Ton_WithdrawViaFragment : (withdrawAvailable ? environment.strings.Stars_Intro_BuyShort : environment.strings.Stars_Intro_Buy),
-                            actionAvailable: (!premiumConfiguration.areStarsDisabled && !premiumConfiguration.isPremiumDisabled) && (!component.starsContext.ton || tonWithdrawAvailable),
+                            rate: component.starsContext.ton ? self.revenueState?.usdRate : nil,
+                            actionTitle: component.starsContext.ton ? environment.strings.Ton_Withdraw : environment.strings.Stars_Intro_Stats,
+                            actionAvailable: component.starsContext.ton ? tonWithdrawAvailable : withdrawAvailable,
                             actionIsEnabled: true,
-                            actionIcon: component.starsContext.ton ? nil : PresentationResourcesItemList.itemListRoundTopupIcon(environment.theme),
+                            actionIcon: component.starsContext.ton ? nil : PresentationResourcesItemList.itemListStatsIcon(environment.theme),
                             action: { [weak self] in
                                 guard let self, let component = self.component else {
                                     return
                                 }
-                                if component.starsContext.ton {
-                                    component.withdraw()
-                                } else {
-                                    component.buy()
-                                }
-                            },
-                            secondaryActionTitle: withdrawAvailable && !component.starsContext.ton ? environment.strings.Stars_Intro_Stats : nil,
-                            secondaryActionIcon: withdrawAvailable && !component.starsContext.ton ? PresentationResourcesItemList.itemListStatsIcon(environment.theme) : nil,
-                            secondaryAction: withdrawAvailable && !component.starsContext.ton ? { [weak self] in
-                                guard let self, let component = self.component else {
-                                    return
-                                }
                                 component.withdraw()
-                            } : nil,
-                            additionalAction: (premiumConfiguration.starsGiftsPurchaseAvailable && !premiumConfiguration.isPremiumDisabled && !component.starsContext.ton) ? AnyComponent(
-                                Button(
-                                    content: AnyComponent(
-                                        HStack([
-                                            AnyComponentWithIdentity(
-                                                id: "icon",
-                                                component: AnyComponent(BundleIconComponent(name: "Premium/Stars/Gift", tintColor: environment.theme.list.itemAccentColor))
-                                            ),
-                                            AnyComponentWithIdentity(
-                                                id: "label",
-                                                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Stars_Intro_GiftStars, font: Font.regular(17.0), textColor: environment.theme.list.itemAccentColor))))
-                                            )
-                                        ],
-                                        spacing: 6.0)
-                                    ),
-                                    action: {
-                                        component.gift()
-                                    }
-                                )
-                            ) : nil
+                            },
+                            secondaryActionTitle: nil,
+                            secondaryActionIcon: nil,
+                            secondaryAction: nil,
+                            additionalAction: nil
                         )
                     ))]
                 )),
@@ -1370,9 +1309,9 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                     }
                 } else {
                     if let inviteHash = subscription.inviteHash {
-                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/+\(inviteHash)", concealed: false))
+                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/+\(inviteHash)", concealed: false), sourceView: nil, sourceRect: nil)
                     } else if let invoiceSlug = subscription.invoiceSlug {
-                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/$\(invoiceSlug)", concealed: false))
+                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/$\(invoiceSlug)", concealed: false), sourceView: nil, sourceRect: nil)
                     }
                 }
             })
@@ -1421,19 +1360,7 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
             }
             
             if self.starsContext.ton {
-                let _ = (context.engine.peers.checkStarsRevenueWithdrawalAvailability()
-                |> deliverOnMainQueue).start(error: { [weak self] error in
-                    guard let self else {
-                        return
-                    }
-                    let controller = revenueWithdrawalController(context: context, peerId: context.account.peerId, initialError: error, present: { [weak self] c, _ in
-                        self?.present(c, in: .window(.root))
-                    }, completion: { url in
-                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
-                    })
-                    self.present(controller, in: .window(.root))
-                })
+                self.withdrawTonToWallet()
             } else {
                 let controller = self.context.sharedContext.makeStarsStatisticsScreen(context: context, peerId: context.account.peerId, revenueContext: self.starsRevenueStatsContext)
                 self.push(controller)
@@ -1579,6 +1506,75 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                 componentView.scrollToTop()
             }
         }
+    }
+    
+    /// Withdraws the whole available TON revenue straight to the user's Gram Wallet, falling back to the Fragment
+    /// flow when the server has not enabled direct withdrawal for this user.
+    private func withdrawTonToWallet() {
+        // The server withdraws the whole balance available to withdraw, which can be less than the balance shown.
+        let _ = (self.starsRevenueStatsContext.state
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] state in
+            guard let self, let amount = state.stats?.balances.availableBalance.amount.value, amount > 0 else {
+                return
+            }
+            self.confirmTonWalletWithdrawal(amount: amount)
+        })
+    }
+    
+    private func confirmTonWalletWithdrawal(amount: Int64) {
+        let context = self.context
+        let controller = tonRevenueWalletWithdrawalConfirmationController(context: context, amount: amount, commit: { [weak self] in
+            guard let self else {
+                return
+            }
+            let _ = (context.engine.peers.checkStarsRevenueWithdrawalAvailability()
+            |> deliverOnMainQueue).start(error: { [weak self] error in
+                guard let self else {
+                    return
+                }
+                let controller = tonRevenueWalletWithdrawalController(context: context, initialError: error, present: { [weak self] c, a in
+                    self?.present(c, in: .window(.root), with: a)
+                }, completion: { [weak self] result in
+                    self?.tonWalletWithdrawalFinished(result)
+                })
+                self.present(controller, in: .window(.root))
+            })
+        })
+        self.present(controller, in: .window(.root))
+    }
+    
+    private func tonWalletWithdrawalFinished(_ result: TonRevenueWalletWithdrawalResult) {
+        let context = self.context
+        switch result {
+        case .sent, .outcomeUnknown:
+            // The pending withdrawal and the new balance come from the server; `updateStarsRevenueStatus` follows too.
+            self.starsContext.load(force: true)
+            self.starsRevenueStatsContext.reload()
+            if case .outcomeUnknown = result {
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                self.present(textAlertController(context: context, title: nil, text: presentationData.strings.Ton_WithdrawToWallet_OutcomeUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+            }
+        case .unavailable:
+            self.withdrawTonViaFragment()
+        }
+    }
+    
+    private func withdrawTonViaFragment() {
+        let context = self.context
+        let _ = (context.engine.peers.checkStarsRevenueWithdrawalAvailability()
+        |> deliverOnMainQueue).start(error: { [weak self] error in
+            guard let self else {
+                return
+            }
+            let controller = revenueWithdrawalController(context: context, peerId: context.account.peerId, initialError: error, present: { [weak self] c, _ in
+                self?.present(c, in: .window(.root))
+            }, completion: { url in
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
+            })
+            self.present(controller, in: .window(.root))
+        })
     }
     
     required public init(coder aDecoder: NSCoder) {

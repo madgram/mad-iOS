@@ -19,8 +19,32 @@ struct MadLockStoredCredential: Codable {
 enum MadLockCredentialStore {
     private static let service = "org.madgram.lock"
     private static let account = "credential"
+    private static let panicAccount = "panic"
 
     static func load() -> MadLockStoredCredential? {
+        return load(account: account)
+    }
+
+    static func store(_ credential: MadLockStoredCredential?) {
+        store(credential, account: account)
+    }
+
+    static func loadPanic() -> MadLockStoredCredential? {
+        return load(account: panicAccount)
+    }
+
+    static func storePanic(_ credential: MadLockStoredCredential?) {
+        store(credential, account: panicAccount)
+    }
+
+    static func verifyPanic(_ secret: String) -> Bool {
+        guard let credential = loadPanic() else {
+            return false
+        }
+        return hash(secret, salt: credential.salt) == credential.hash
+    }
+
+    private static func load(account: String) -> MadLockStoredCredential? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -35,7 +59,7 @@ enum MadLockCredentialStore {
         return try? JSONDecoder().decode(MadLockStoredCredential.self, from: data)
     }
 
-    static func store(_ credential: MadLockStoredCredential?) {
+    private static func store(_ credential: MadLockStoredCredential?, account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

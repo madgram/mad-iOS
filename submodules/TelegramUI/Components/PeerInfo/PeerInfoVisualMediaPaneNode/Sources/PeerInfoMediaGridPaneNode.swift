@@ -16,6 +16,8 @@ import TelegramNotices
 import TelegramStringFormatting
 import PeerInfoPaneNode
 import MediaGrid
+import TelegramUIPreferences
+import CoreList
 
 private final class MediaGridPaneHostNode: ASDisplayNode {
     let gridView: MediaGridView
@@ -33,6 +35,11 @@ private final class MediaGridPaneHostNode: ASDisplayNode {
 }
 
 public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMediaPane, MediaGridPaneCellProvider, SparseItemGridScrollingTarget {
+    /// The grid's engine: the profile page links to it (render-server motion plan 2).
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.gridView.scrollEngine
+    }
+
     private let context: AccountContext
     private let peerId: EnginePeer.Id
     private let chatLocation: ChatLocation
@@ -62,6 +69,7 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
     private var hiddenMedia: [EngineMessage.Id: [EngineMedia]] = [:]
     private var hiddenMediaDisposable: Disposable?
     private var revealedSpoilerMessageIds = Set<EngineMessage.Id>()
+    public private(set) lazy var revealSpoilers: Bool = ChatContentFilterSettingsStore.shared.current.revealMediaSpoilers && madProfileMediaSpoilerRevealAllowed(peerId: self.peerId, accountPeerId: self.context.account.peerId)
     private var storedStateDisposable: Disposable?
     private var presentationDataDisposable: Disposable?
     private var presentationData: PresentationData
@@ -235,7 +243,7 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
             hasSpoiler = true
         }
         let isHidden = self.hiddenMedia[message.id] != nil
-        if isHidden {
+        if isHidden || self.revealSpoilers {
             hasSpoiler = false
         }
         var duration: Int32?
@@ -311,6 +319,32 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
         self.gridView.onTapItem = { [weak self] index in
             self?.handleTap(index: index)
         }
+        // VoiceOver: tiles read as on the SparseItemGrid pane (`visualMediaAccessibilityText`), `.selected` when picked;
+        // activation is the tap, "More" the long-press menu at the levels that have it.
+        self.gridView.accessibilityItem = { [weak self] index in
+            guard let self, let message = self.dataSource.message(at: index) else {
+                return nil
+            }
+            let (label, value) = visualMediaAccessibilityText(message: message, strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat)
+            var traits: UIAccessibilityTraits = .button
+            if let selectionState = self.chatControllerInteraction.selectionState, selectionState.selectedIds.contains(message.id) {
+                traits.insert(.selected)
+            }
+            var customActions: [UIAccessibilityCustomAction] = []
+            if self.gridView.level.isInteractive {
+                customActions.append(UIAccessibilityCustomAction(name: self.presentationData.strings.Common_More, actionHandler: { [weak self] _ in
+                    guard let self, let message = self.dataSource.message(at: index), let frame = self.gridView.frameForItem(at: index) else {
+                        return false
+                    }
+                    self.chatControllerInteraction.openMessageContextActions(message._asMessage(), self, self.view.convert(frame, from: self.gridView), nil)
+                    return true
+                }))
+            }
+            return MediaGridView.AccessibilityItem(label: label, value: value, traits: traits, customActions: customActions, activate: { [weak self] in
+                self?.handleTap(index: index)
+                return true
+            })
+        }
         self.gridView.isItemSelected = { [weak self] index in
             guard let self, let message = self.dataSource.message(at: index) else {
                 return false
@@ -330,7 +364,7 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
             let _ = updateVisualMediaStoredState(engine: self.context.engine, peerId: self.peerId, messageTag: self.stateTag, state: VisualMediaStoredState(zoomLevel: Int32(level.columns))).start()
         }
         self.gridView.onVisibleRangeChanged = { [weak self] _ in
-            self?.stalledHoleRequest = nil
+            self?.stalledHoleAnchors.removeAll()
             self?.updateHoleToLoad()
         }
         self.gridView.onWillBeginDragging = { [weak self] in
@@ -507,6 +541,7 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
         self.listGeneration += 1
         let generation = self.listGeneration
         self.isLoadingHole = false
+        self.stalledHoleAnchors.removeAll()
         self.listDisposable.set((self.listSource.state
         |> deliverOnMainQueue).start(next: { [weak self] state in
             guard let self, self.listGeneration == generation else {
@@ -554,31 +589,28 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
         self.applyState(state)
     }
 
-    private var stalledHoleRequest: (anchor: EngineMessage.Id, firstEmpty: Int)?
+    private var stalledHoleAnchors = Set<EngineMessage.Id>()
 
     private func updateHoleToLoad() {
         guard !self.isLoadingHole, !self.gridView.isZooming, self.didReceiveState, !self.dataSource.isPlaceholderCount, let visible = self.gridView.visibleIndexRange, !visible.isEmpty else {
             return
         }
-        guard let firstEmpty = self.dataSource.firstUnloadedIndex(in: visible), let hole = mediaGridPaneHoleNearest(to: firstEmpty, sortedHoles: self.dataSource.holes()), let messageId = self.dataSource.holeAnchorMessageId(at: hole.anchorIndex) else {
+        let stalledIndices = Set(self.stalledHoleAnchors.compactMap { self.dataSource.holeAnchorIndex(of: $0) })
+        guard let target = mediaGridPaneHoleTarget(unloaded: self.dataSource.unloadedIndices(in: visible), sortedHoles: self.dataSource.holes(), isStalled: { stalledIndices.contains($0.anchorIndex) }), let messageId = self.dataSource.holeAnchorMessageId(at: target.hole.anchorIndex) else {
             return
         }
-        if let stalled = self.stalledHoleRequest, stalled.anchor == messageId, stalled.firstEmpty == firstEmpty {
-            return
-        }
+        let index = target.index
         self.isLoadingHole = true
         let generation = self.listGeneration
-        let direction: SparseMessageList.LoadHoleDirection = firstEmpty > hole.anchorIndex ? .earlier : .later
+        let direction: SparseMessageList.LoadHoleDirection = index > target.hole.anchorIndex ? .earlier : .later
         self.listSource.loadHole(anchor: messageId, direction: direction, completion: { [weak self] in
             Queue.mainQueue().async {
                 guard let self, self.listGeneration == generation else {
                     return
                 }
                 self.isLoadingHole = false
-                if let visible = self.gridView.visibleIndexRange, self.dataSource.firstUnloadedIndex(in: visible) == firstEmpty {
-                    self.stalledHoleRequest = (messageId, firstEmpty)
-                } else {
-                    self.stalledHoleRequest = nil
+                if self.dataSource.message(at: index) == nil {
+                    self.stalledHoleAnchors.insert(messageId)
                 }
                 self.updateHoleToLoad()
             }
@@ -858,6 +890,14 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
             self.revealedSpoilerMessageIds.insert(id)
         }
         self.refreshVisibleCells(animated: false)
+    }
+
+    public func updateRevealSpoilers(_ revealSpoilers: Bool) {
+        if self.revealSpoilers == revealSpoilers {
+            return
+        }
+        self.revealSpoilers = revealSpoilers
+        self.refreshVisibleCells(animated: true)
     }
 
     public func updateSelectedMessages(animated: Bool) {

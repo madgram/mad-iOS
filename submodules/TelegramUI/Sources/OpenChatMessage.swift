@@ -234,11 +234,14 @@ func openChatMessageImpl(_ params: OpenChatMessageParams) -> Bool {
                 params.dismissInput()
                 let presentationData = params.context.sharedContext.currentPresentationData.with { $0 }
                 if immediateShare {
-                    let controller = params.context.sharedContext.makeShareScreen(context: params.context, params: ShareControllerParams(subject: .media(.standalone(media: file), nil), immediateExternalShare: true))
-                    params.present(controller, nil, .window(.root))
+                    params.context.sharedContext.presentExternalShare(context: params.context, subject: .media(.standalone(media: file), nil), shareAsLink: false)
                 } else if let rootController = params.navigationController?.view.window?.rootViewController {
                     let proceed = {
                         let canShare = !params.message.isCopyProtected() && !params.copyProtected
+                        if InterfaceTuningSettingsStore.shared.cached.openTextFilesInApp, madTextFileIsSupported(fileName: file.fileName, size: file.size), let navigationController = params.navigationController {
+                            navigationController.pushViewController(MadTextFileScreen(context: params.context, file: file, fileReference: .message(message: MessageReference(params.message), media: file), canShare: canShare))
+                            return
+                        }
                         var useBrowserScreen = false
                         if BrowserScreen.supportedDocumentMimeTypes.contains(file.mimeType) {
                             useBrowserScreen = true

@@ -156,6 +156,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
     private var contentData: ContentData?
     private var activities: ChatTitleComponent.Activities?
     private var networkState: AccountNetworkState?
+    private var madStatus: String?
     private var peerBadgeObserver: NSObjectProtocol?
     
     private var ignoreParentTransitionRequests: Bool = false
@@ -276,6 +277,13 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
         }
     }
     
+    public func updateMadStatus(_ madStatus: String?, transition: ComponentTransition) {
+        if self.madStatus != madStatus {
+            self.madStatus = madStatus
+            self.update(transition: transition)
+        }
+    }
+    
     public func updateNetworkState(networkState: AccountNetworkState, transition: ComponentTransition) {
         if self.networkState != networkState {
             self.networkState = networkState
@@ -311,6 +319,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
                     leadingIcon: contentData.leadingIcon,
                     activities: self.activities,
                     networkState: self.networkState,
+                    madStatus: self.madStatus,
                     tapped: { [weak self] in
                         guard let self else {
                             return
@@ -390,6 +399,7 @@ public final class ChatTitleComponent: Component {
     public let leadingIcon: ChatTitleLeadingIcon?
     public let activities: Activities?
     public let networkState: AccountNetworkState?
+    public let madStatus: String?
     public let tapped: () -> Void
     public let longTapped: () -> Void
     
@@ -406,6 +416,7 @@ public final class ChatTitleComponent: Component {
         leadingIcon: ChatTitleLeadingIcon? = nil,
         activities: Activities?,
         networkState: AccountNetworkState?,
+        madStatus: String? = nil,
         tapped: @escaping () -> Void,
         longTapped: @escaping () -> Void
     ) {
@@ -421,6 +432,7 @@ public final class ChatTitleComponent: Component {
         self.leadingIcon = leadingIcon
         self.activities = activities
         self.networkState = networkState
+        self.madStatus = madStatus
         self.tapped = tapped
         self.longTapped = longTapped
     }
@@ -475,6 +487,9 @@ public final class ChatTitleComponent: Component {
             return false
         }
         if lhs.networkState != rhs.networkState {
+            return false
+        }
+        if lhs.madStatus != rhs.madStatus {
             return false
         }
         return true
@@ -639,9 +654,10 @@ public final class ChatTitleComponent: Component {
         private var component: ChatTitleComponent?
         private weak var state: EmptyComponentState?
         
-        /// An agent bot's chat shows its model under the title, and follows the composer's model chip.
-        private var agentSelectionPeerId: EnginePeer.Id?
-        private let agentSelectionDisposable = MetaDisposable()
+        /// An agent bot's chat shows the agent's model under the title, and follows it when it changes.
+        private var isObservingAgentSettings = false
+        private var agentModelName: String?
+        private let agentSettingsDisposable = MetaDisposable()
         
         override init(frame: CGRect) {
             self.contentContainer = UIView()
@@ -672,23 +688,27 @@ public final class ChatTitleComponent: Component {
         }
         
         deinit {
-            self.agentSelectionDisposable.dispose()
+            self.agentSettingsDisposable.dispose()
         }
         
-        private func observeAgentSelection(peerId: EnginePeer.Id) {
-            if self.agentSelectionPeerId == peerId {
+        private func observeAgentSettings(context: AccountContext) {
+            // While the agent API is parked (`agentApiIsAvailable` false) the title keeps a bot's usual status, not a
+            // model name cached before.
+            if self.isObservingAgentSettings || !agentApiIsAvailable {
                 return
             }
-            self.agentSelectionPeerId = peerId
-            // The signal delivers the current value at once, inside the update that subscribes; skip it.
-            var isFirst = true
-            self.agentSelectionDisposable.set((AgentChatPlaceholderOptions.shared.selectionSignal(peerId: peerId)
-            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-                if isFirst {
-                    isFirst = false
+            self.isObservingAgentSettings = true
+            self.agentSettingsDisposable.set((context.engine.agent.cachedSettings()
+            |> map { settings -> String? in
+                return settings?.modelName ?? settings?.model
+            }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { [weak self] modelName in
+                guard let self, self.agentModelName != modelName else {
                     return
                 }
-                self?.state?.updated(transition: .spring(duration: 0.4))
+                self.agentModelName = modelName
+                self.state?.updated(transition: .spring(duration: 0.4))
             }))
         }
         
@@ -773,6 +793,7 @@ public final class ChatTitleComponent: Component {
             var animatesBadgeWithNewsSpring = false
             var titleCredibilityIcon: ChatTitleCredibilityIcon = .none
             var titleVerifiedIcon: ChatTitleCredibilityIcon = .none
+            var titleVerifiedIsMadMark = false
             var titleStatusIcon: ChatTitleCredibilityIcon = .none
             var peerBadge: PeerBadge?
             var nameAppearance: PeerNameStyleAppearance?
@@ -851,7 +872,9 @@ public final class ChatTitleComponent: Component {
                         let isTopicTitle = customTitle != nil && hidePeerStatus
                         if peer.id != component.context.account.peerId, !isTopicTitle {
                             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with({ $0 }))
-                            if peer.isFake {
+                            if let cachedData = peerView.cachedData as? CachedUserData, let peerStatusSettings = cachedData.peerStatusSettings, peerStatusSettings.contains(.spam) {
+                                titleCredibilityIcon = .spam
+                            } else if peer.isFake {
                                 titleCredibilityIcon = .fake
                             } else if peer.isScam {
                                 titleCredibilityIcon = .scam
@@ -864,9 +887,10 @@ public final class ChatTitleComponent: Component {
                             if peer.isVerified {
                                 titleCredibilityIcon = .verified
                             }
-                            if let verificationIconFileId = peer.verificationIconFileId {
+                            if let verificationIconFileId = madMarkIconFileId(peerId: peer.id, official: peer.verificationIconFileId) {
                                 titleVerifiedIcon = .emojiStatus(PeerEmojiStatus(content: .emoji(fileId: verificationIconFileId), expirationDate: nil))
                             }
+                            titleVerifiedIsMadMark = peer.verificationIconFileId == nil && madMarkIconFileId(peerId: peer.id, official: nil) != nil
                         }
                     }
                     if peerView.peerId.namespace == Namespaces.Peer.SecretChat {
@@ -911,7 +935,7 @@ public final class ChatTitleComponent: Component {
                                     participation = .kicked
                                 }
                             }
-                            let featureEnabled = isNewsFeedEnabled(appConfiguration: component.context.currentAppConfiguration.with { $0 })
+                            let featureEnabled = isNewsFeedEnabled(appConfiguration: component.context.currentAppConfiguration.with { $0 }, isPremium: component.context.isPremium)
                             if newsChatTitleShowsMuteIcon(isBroadcast: isBroadcast, participation: participation, isMuted: isMutedNow, isVerified: titleCredibilityIcon == .verified, featureEnabled: featureEnabled) {
                                 titleRightIcon = .mute
                             }
@@ -1178,8 +1202,9 @@ public final class ChatTitleComponent: Component {
                                     let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: component.statusTextColor)
                                     state = .info(string, .generic)
                                 } else if let _ = user.botInfo, isAgentBotPeer(appConfiguration: component.context.currentAppConfiguration.with({ $0 }), peerId: user.id) {
-                                    self.observeAgentSelection(peerId: user.id)
-                                    let statusText = AgentChatPlaceholderOptions.shared.selection(peerId: user.id).model.fullTitle
+                                    self.observeAgentSettings(context: component.context)
+                                    // Until the agent's settings are known, a bot's usual status.
+                                    let statusText = self.agentModelName ?? component.strings.Bot_GenericBotStatus
                                     let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
                                     state = .info(string, .generic)
                                 } else if let _ = user.botInfo {
@@ -1202,12 +1227,17 @@ public final class ChatTitleComponent: Component {
                                         userPresence = TelegramUserPresence(status: .none, lastActivity: 0)
                                     }
                                     let (presenceString, activity) = stringAndActivityForUserPresence(strings: component.strings, dateTimeFormat: component.dateTimeFormat, presence: EnginePeer.Presence(userPresence), relativeTo: Int32(timestamp))
-                                    var string = presenceString
-                                    if InterfaceTuningSettingsStore.shared.cached.showMutualContactInHeader, let user = peer as? TelegramUser, user.flags.contains(.mutualContact) {
-                                        string += " · " + component.strings.localFeatures.more.mutualContactShort
+                                    if let madStatus = component.madStatus, !madStatus.isEmpty {
+                                        let attributedString = NSAttributedString(string: madStatus, font: subtitleFont, textColor: component.theme.rootController.navigationBar.accentTextColor)
+                                        state = .info(attributedString, .generic)
+                                    } else {
+                                        var string = presenceString
+                                        if InterfaceTuningSettingsStore.shared.cached.showMutualContactInHeader, let user = peer as? TelegramUser, user.flags.contains(.mutualContact) {
+                                            string += " · " + component.strings.localFeatures.more.mutualContactShort
+                                        }
+                                        let attributedString = NSAttributedString(string: string, font: subtitleFont, textColor: activity ? component.theme.rootController.navigationBar.accentTextColor : component.statusTextColor)
+                                        state = .info(attributedString, activity ? .online : .lastSeenTime)
                                     }
-                                    let attributedString = NSAttributedString(string: string, font: subtitleFont, textColor: activity ? component.theme.rootController.navigationBar.accentTextColor : component.statusTextColor)
-                                    state = .info(attributedString, activity ? .online : .lastSeenTime)
                                 } else {
                                     let string = NSAttributedString(string: "", font: subtitleFont, textColor: component.statusTextColor)
                                     state = .info(string, .generic)
@@ -1412,6 +1442,8 @@ public final class ChatTitleComponent: Component {
                     return .text(color: component.theme.chat.message.incoming.scamColor, string: component.strings.Message_FakeAccount.uppercased())
                 case .scam:
                     return .text(color: component.theme.chat.message.incoming.scamColor, string: component.strings.Message_ScamAccount.uppercased())
+                case .spam:
+                    return .text(color: component.theme.chat.message.incoming.scamColor, string: component.strings.Chat_SpamBadge.uppercased())
                 case let .emojiStatus(emojiStatus):
                     return .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: component.theme.list.mediaPlaceholderColor, themeColor: component.theme.list.itemAccentColor, loopMode: .count(2))
                 }
@@ -1556,8 +1588,9 @@ public final class ChatTitleComponent: Component {
             if let leftIconSize {
                 titleLeftIconsWidth += leftIconSize.width + leftTitleIconSpacing
             }
+            let verifiedIconSpacing: CGFloat = titleVerifiedIsMadMark ? 2.0 : statusIconsSpacing
             if let verifiedIconSize {
-                titleLeftIconsWidth += verifiedIconSize.width + statusIconsSpacing
+                titleLeftIconsWidth += verifiedIconSize.width + verifiedIconSpacing
             }
             
             var titleRightIconsWidth: CGFloat = 0.0
@@ -1644,7 +1677,7 @@ public final class ChatTitleComponent: Component {
             }
             self.expansionLayout = ExpansionLayout(titleFrame: titleFrame, statusFrame: subtitleViewFrame, statusTextSize: subtitleSize, containerFrame: component.displayBackground ? CGRect(origin: CGPoint(), size: containerFrame.size) : containerFrame)
             
-            let leadingIconsLayout = chatTitleLeadingIconsLayout(titleFrame: titleFrame, lockIconSize: leftIconSize, lockIconSpacing: leftTitleIconSpacing, verificationIconSize: verifiedIconSize, verificationIconSpacing: statusIconsSpacing, lockIconIsOutermost: leadingEmojiStatus != nil || leadingAvatar != nil)
+            let leadingIconsLayout = chatTitleLeadingIconsLayout(titleFrame: titleFrame, lockIconSize: leftIconSize, lockIconSpacing: leftTitleIconSpacing, verificationIconSize: verifiedIconSize, verificationIconSpacing: verifiedIconSpacing, lockIconIsOutermost: leadingEmojiStatus != nil || leadingAvatar != nil)
             
             var leadingLeftIconFrame = leadingIconsLayout.lockIconFrame
             if titleLeftIcon == .savedMessages || leadingEmojiStatus != nil || leadingAvatar != nil, let frame = leadingLeftIconFrame {

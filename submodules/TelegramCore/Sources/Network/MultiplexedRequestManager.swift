@@ -59,10 +59,12 @@ private final class RequestData {
 
 private final class ExecutingRequestData {
     let requestId: Int32
+    let floodKey: String
     let disposable: Disposable
     
-    init(requestId: Int32, disposable: Disposable) {
+    init(requestId: Int32, floodKey: String, disposable: Disposable) {
         self.requestId = requestId
+        self.floodKey = floodKey
         self.disposable = disposable
     }
 }
@@ -85,6 +87,16 @@ private struct MultiplexedRequestTargetTimerKey: Equatable, Hashable {
 }
 
 private typealias SignalKitTimer = SwiftSignalKit.Timer
+
+private func multiplexedFloodWaitSeconds(_ error: MTRpcError) -> Int? {
+    let description: String = error.errorDescription
+    for prefix in ["FLOOD_WAIT_", "FLOOD_PREMIUM_WAIT_"] {
+        if let range = description.range(of: prefix), let seconds = Int(description[range.upperBound...].prefix(while: { $0.isNumber })) {
+            return max(1, seconds)
+        }
+    }
+    return nil
+}
 
 struct NetworkResponseInfo {
     var timestamp: Double
@@ -109,6 +121,10 @@ private final class MultiplexedRequestManagerContext {
     private var targetContexts: [MultiplexedRequestTargetKey: [RequestTargetContext]] = [:]
     private var emptyTargetDisposables: [MultiplexedRequestTargetTimerKey: Disposable] = [:]
     
+    private var floodBlockedUntil: [String: Double] = [:]
+    private var floodProbingKeys = Set<String>()
+    private var floodTimers: [String: Disposable] = [:]
+    
     init(queue: Queue, cdnMaxRequestsPerWorker: Int, cdnMaxWorkersPerTarget: Int, takeWorker: @escaping (MultiplexedRequestTarget, MediaResourceFetchTag?, Bool) -> Download?) {
         self.queue = queue
         self.cdnMaxRequestsPerWorker = cdnMaxRequestsPerWorker
@@ -125,6 +141,9 @@ private final class MultiplexedRequestManagerContext {
             }
         }
         for disposable in emptyTargetDisposables.values {
+            disposable.dispose()
+        }
+        for disposable in floodTimers.values {
             disposable.dispose()
         }
     }
@@ -224,8 +243,73 @@ private final class MultiplexedRequestManagerContext {
                 }
             }
         }
+        self.floodProbingKeys.remove(self.floodKey(request))
         request.completed(result, info)
         self.updateState()
+    }
+    
+    private func floodKey(_ request: RequestData) -> String {
+        if let resourceId = request.resourceId {
+            return "\(request.target)/\(resourceId)"
+        }
+        return "\(request.target)/\(request.functionDescription.name)"
+    }
+    
+    private func isFloodBlocked(_ key: String) -> Bool {
+        guard let until = self.floodBlockedUntil[key] else {
+            return false
+        }
+        if until > CFAbsoluteTimeGetCurrent() {
+            return true
+        }
+        self.floodBlockedUntil.removeValue(forKey: key)
+        return false
+    }
+    
+    private func hasExecutingRequest(floodKey: String, target: MultiplexedRequestTarget) -> Bool {
+        for (targetKey, contexts) in self.targetContexts where targetKey.target == target {
+            for context in contexts {
+                if context.requests.contains(where: { $0.floodKey == floodKey }) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+    
+    private func canDispatch(_ request: RequestData) -> Bool {
+        if self.floodBlockedUntil.isEmpty && self.floodProbingKeys.isEmpty {
+            return true
+        }
+        let key = self.floodKey(request)
+        if self.isFloodBlocked(key) {
+            return false
+        }
+        if self.floodProbingKeys.contains(key) && self.hasExecutingRequest(floodKey: key, target: request.target) {
+            return false
+        }
+        return true
+    }
+    
+    private func applyFloodWait(key: String, seconds: Int) {
+        let now = CFAbsoluteTimeGetCurrent()
+        let until = max(self.floodBlockedUntil[key] ?? 0.0, now + Double(seconds))
+        self.floodBlockedUntil[key] = until
+        self.floodProbingKeys.insert(key)
+        Logger.shared.log("MultiplexedRequestManager", "\(key): flood wait \(seconds)s, pausing its requests")
+        
+        self.floodTimers[key]?.dispose()
+        let disposable = MetaDisposable()
+        self.floodTimers[key] = disposable
+        disposable.set((Signal<Never, NoError>.complete()
+        |> delay(max(0.0, until - now), queue: self.queue)
+        |> deliverOn(self.queue)).start(completed: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.floodTimers.removeValue(forKey: key)
+            self.updateState()
+        }))
     }
 
     private func isTargetSaturated(_ targetKey: MultiplexedRequestTargetKey) -> Bool {
@@ -246,7 +330,7 @@ private final class MultiplexedRequestManagerContext {
         var hasAvailableTarget = false
         for request in self.queuedRequests {
             let targetKey = MultiplexedRequestTargetKey(target: request.target, continueInBackground: request.continueInBackground)
-            if checkedTargets.insert(targetKey).inserted, !self.isTargetSaturated(targetKey) {
+            if checkedTargets.insert(targetKey).inserted, !self.isTargetSaturated(targetKey), self.canDispatch(request) {
                 hasAvailableTarget = true
                 break
             }
@@ -281,6 +365,9 @@ private final class MultiplexedRequestManagerContext {
             if saturatedTargets.contains(targetKey) {
                 continue
             }
+            if !self.canDispatch(request) {
+                continue
+            }
             let (maxRequestsPerWorker, maxWorkersPerTarget) = self.limits(request.target)
             
             if self.targetContexts[targetKey] == nil {
@@ -311,7 +398,7 @@ private final class MultiplexedRequestManagerContext {
             if let selectedContext = selectedContext {
                 let disposable = MetaDisposable()
                 let requestId = request.id
-                selectedContext.requests.append(ExecutingRequestData(requestId: requestId, disposable: disposable))
+                selectedContext.requests.append(ExecutingRequestData(requestId: requestId, floodKey: self.floodKey(request), disposable: disposable))
                 let queue = self.queue
                 #if DEBUG
                 // Only with a profile: without one, the request does no more than in a release build.
@@ -331,7 +418,13 @@ private final class MultiplexedRequestManagerContext {
                 #else
                 let deserializeResponse = request.deserializeResponse
                 #endif
-                disposable.set(selectedContext.worker.rawRequest((request.functionDescription, request.payload, deserializeResponse), automaticFloodWait: request.automaticFloodWait, onFloodWaitError: request.onFloodWaitError, expectedResponseSize: request.expectedResponseSize).start(next: { [weak self, weak selectedContext] result, info in
+                let handlesFloodWait: Bool
+                if request.automaticFloodWait, case .main = request.target {
+                    handlesFloodWait = true
+                } else {
+                    handlesFloodWait = false
+                }
+                disposable.set(selectedContext.worker.rawRequest((request.functionDescription, request.payload, deserializeResponse), automaticFloodWait: handlesFloodWait ? false : request.automaticFloodWait, onFloodWaitError: request.onFloodWaitError, expectedResponseSize: request.expectedResponseSize).start(next: { [weak self, weak selectedContext] result, info in
                     queue.async {
                         guard let strongSelf = self else {
                             return
@@ -363,6 +456,15 @@ private final class MultiplexedRequestManagerContext {
                 }, error: { [weak self, weak selectedContext] error, timestamp in
                     queue.async {
                         guard let strongSelf = self else {
+                            return
+                        }
+                        if handlesFloodWait, let seconds = multiplexedFloodWaitSeconds(error) {
+                            if let selectedContext, let index = selectedContext.requests.firstIndex(where: { $0.requestId == requestId }) {
+                                selectedContext.requests.remove(at: index)
+                                strongSelf.queuedRequests.append(request)
+                            }
+                            strongSelf.applyFloodWait(key: strongSelf.floodKey(request), seconds: seconds)
+                            strongSelf.updateState()
                             return
                         }
                         request.error(error, timestamp)

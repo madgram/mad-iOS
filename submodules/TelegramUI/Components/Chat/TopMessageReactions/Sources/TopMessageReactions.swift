@@ -1,6 +1,7 @@
 import Foundation
 import SwiftSignalKit
 import TelegramCore
+import TelegramUIPreferences
 import AccountContext
 import ReactionSelectionNode
 
@@ -38,6 +39,9 @@ public func peerMessageAllowedReactions(context: AccountContext, message: Engine
         var areStarsEnabled: Bool = false
         if let value = reactionSettings.knownValue?.starsAllowed {
             areStarsEnabled = value
+        }
+        if madHidesPaid(.paidReactions) {
+            areStarsEnabled = false
         }
         
         if let peer, !canSendReactionsToPeer(peer, ignoreDefault: ignoreDefault) {

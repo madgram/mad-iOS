@@ -350,6 +350,7 @@ public func updatePeersCustom(transaction: Transaction, peers: [Peer], update: (
         if let updatedCommunity = updated as? TelegramCommunity {
             updated = mergeCommunity(lhs: previous as? TelegramCommunity, rhs: updatedCommunity)
         }
+        MadPeerMemory.shared.observe(previous: previous, updated: updated)
         
         switch peerId.namespace {
             case Namespaces.Peer.CloudUser:

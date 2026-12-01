@@ -26,8 +26,9 @@ private final class AgentSettingsArguments {
     let clearAutoReplies: () -> Void
     let setAgentTab: (Bool) -> Void
     let clearHistory: () -> Void
+    let toggleConsent: () -> Void
 
-    init(selectProvider: @escaping (AgentProviderKind) -> Void, updateBaseUrl: @escaping (String) -> Void, updateApiKey: @escaping (String) -> Void, openModels: @escaping () -> Void, updatePersona: @escaping (String) -> Void, resetPersona: @escaping () -> Void, setAllowRead: @escaping (Bool) -> Void, setAllowSend: @escaping (Bool) -> Void, setSendWithoutConfirmation: @escaping (Bool) -> Void, setAutoReplyEnabled: @escaping (Int64, Bool) -> Void, clearAutoReplies: @escaping () -> Void, setAgentTab: @escaping (Bool) -> Void, clearHistory: @escaping () -> Void) {
+    init(selectProvider: @escaping (AgentProviderKind) -> Void, updateBaseUrl: @escaping (String) -> Void, updateApiKey: @escaping (String) -> Void, openModels: @escaping () -> Void, updatePersona: @escaping (String) -> Void, resetPersona: @escaping () -> Void, setAllowRead: @escaping (Bool) -> Void, setAllowSend: @escaping (Bool) -> Void, setSendWithoutConfirmation: @escaping (Bool) -> Void, setAutoReplyEnabled: @escaping (Int64, Bool) -> Void, clearAutoReplies: @escaping () -> Void, setAgentTab: @escaping (Bool) -> Void, clearHistory: @escaping () -> Void, toggleConsent: @escaping () -> Void) {
         self.setSendWithoutConfirmation = setSendWithoutConfirmation
         self.setFlag = { keyPath, value in
             AgentSettingsStore.shared.update { settings in
@@ -46,6 +47,7 @@ private final class AgentSettingsArguments {
         self.setAllowRead = setAllowRead
         self.setAllowSend = setAllowSend
         self.clearHistory = clearHistory
+        self.toggleConsent = toggleConsent
     }
 }
 
@@ -53,6 +55,7 @@ private enum AgentSettingsSection: Int32 {
     case tab
     case provider
     case connection
+    case consent
     case persona
     case access
     case extra
@@ -68,6 +71,8 @@ private enum AgentSettingsEntry: ItemListNodeEntry {
     case apiKey(String, String, Int)
     case model(String, String)
     case connectionInfo(String)
+    case consent(String, String)
+    case consentInfo(String)
     case personaHeader(String)
     case persona(String, String, Int)
     case personaInfo(String)
@@ -99,6 +104,8 @@ private enum AgentSettingsEntry: ItemListNodeEntry {
             return AgentSettingsSection.provider.rawValue
         case .baseUrl, .apiKey, .model, .connectionInfo:
             return AgentSettingsSection.connection.rawValue
+        case .consent, .consentInfo:
+            return AgentSettingsSection.consent.rawValue
         case .personaHeader, .persona, .personaInfo, .personaReset:
             return AgentSettingsSection.persona.rawValue
         case .accessHeader, .allowRead, .allowSend, .sendWithoutConfirmation, .accessInfo:
@@ -130,6 +137,10 @@ private enum AgentSettingsEntry: ItemListNodeEntry {
             return 12
         case .connectionInfo:
             return 13
+        case .consent:
+            return 15
+        case .consentInfo:
+            return 16
         case .personaHeader:
             return 20
         case .persona:
@@ -187,12 +198,14 @@ private enum AgentSettingsEntry: ItemListNodeEntry {
 
     static func ==(lhs: AgentSettingsEntry, rhs: AgentSettingsEntry) -> Bool {
         switch (lhs, rhs) {
-        case let (.providerHeader(l), .providerHeader(r)), let (.providerInfo(l), .providerInfo(r)), let (.connectionInfo(l), .connectionInfo(r)), let (.personaHeader(l), .personaHeader(r)), let (.personaInfo(l), .personaInfo(r)), let (.personaReset(l), .personaReset(r)), let (.accessHeader(l), .accessHeader(r)), let (.accessInfo(l), .accessInfo(r)), let (.clearHistory(l), .clearHistory(r)), let (.autoReplyHeader(l), .autoReplyHeader(r)), let (.autoReplyEmpty(l), .autoReplyEmpty(r)), let (.autoReplyClear(l), .autoReplyClear(r)), let (.autoReplyInfo(l), .autoReplyInfo(r)), let (.agentTabInfo(l), .agentTabInfo(r)), let (.extraAccessInfo(l), .extraAccessInfo(r)):
+        case let (.providerHeader(l), .providerHeader(r)), let (.providerInfo(l), .providerInfo(r)), let (.connectionInfo(l), .connectionInfo(r)), let (.personaHeader(l), .personaHeader(r)), let (.personaInfo(l), .personaInfo(r)), let (.personaReset(l), .personaReset(r)), let (.accessHeader(l), .accessHeader(r)), let (.accessInfo(l), .accessInfo(r)), let (.clearHistory(l), .clearHistory(r)), let (.autoReplyHeader(l), .autoReplyHeader(r)), let (.autoReplyEmpty(l), .autoReplyEmpty(r)), let (.autoReplyClear(l), .autoReplyClear(r)), let (.autoReplyInfo(l), .autoReplyInfo(r)), let (.agentTabInfo(l), .agentTabInfo(r)), let (.extraAccessInfo(l), .extraAccessInfo(r)), let (.consentInfo(l), .consentInfo(r)):
             return l == r
         case let (.provider(li, lp, lt, lv), .provider(ri, rp, rt, rv)):
             return li == ri && lp == rp && lt == rt && lv == rv
         case let (.baseUrl(lt, _, lv), .baseUrl(rt, _, rv)), let (.apiKey(lt, _, lv), .apiKey(rt, _, rv)), let (.persona(lt, _, lv), .persona(rt, _, rv)):
             return lt == rt && lv == rv
+        case let (.consent(lt, ll), .consent(rt, rl)):
+            return lt == rt && ll == rl
         case let (.model(lt, ll), .model(rt, rl)):
             return lt == rt && ll == rl
         case let (.allowRead(lt, lv), .allowRead(rt, rv)), let (.allowSend(lt, lv), .allowSend(rt, rv)), let (.sendWithoutConfirmation(lt, lv), .sendWithoutConfirmation(rt, rv)), let (.agentTab(lt, lv), .agentTab(rt, rv)), let (.allowChatActions(lt, lv), .allowChatActions(rt, rv)), let (.allowForwarding(lt, lv), .allowForwarding(rt, rv)), let (.allowWebSearch(lt, lv), .allowWebSearch(rt, rv)), let (.autoReplyWebSearch(lt, lv), .autoReplyWebSearch(rt, rv)), let (.autoReplyLiveStatus(lt, lv), .autoReplyLiveStatus(rt, rv)), let (.agentNotifications(lt, lv), .agentNotifications(rt, rv)):
@@ -213,7 +226,7 @@ private enum AgentSettingsEntry: ItemListNodeEntry {
             return ItemListCheckboxItem(presentationData: presentationData, title: title, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
                 arguments.selectProvider(provider)
             })
-        case let .providerInfo(text), let .connectionInfo(text), let .personaInfo(text), let .accessInfo(text), let .autoReplyInfo(text), let .agentTabInfo(text), let .autoReplyEmpty(text), let .extraAccessInfo(text):
+        case let .providerInfo(text), let .connectionInfo(text), let .personaInfo(text), let .accessInfo(text), let .autoReplyInfo(text), let .agentTabInfo(text), let .autoReplyEmpty(text), let .extraAccessInfo(text), let .consentInfo(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .baseUrl(placeholder, text, _):
             return ItemListSingleLineInputItem(presentationData: presentationData, title: NSAttributedString(), text: text, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), clearType: .always, sectionId: self.section, textUpdated: { value in
@@ -282,6 +295,10 @@ private enum AgentSettingsEntry: ItemListNodeEntry {
         case let .agentTab(title, value):
             return ItemListSwitchItem(presentationData: presentationData, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.setAgentTab(value)
+            })
+        case let .consent(title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.toggleConsent()
             })
         case let .clearHistory(text):
             return ItemListActionItem(presentationData: presentationData, title: text, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
@@ -373,11 +390,26 @@ func agentSettingsController(context: AccountContext, clearHistory: @escaping ()
             }
         },
         setAutoReplyEnabled: { peerId, value in
-            AgentSettingsStore.shared.update { settings in
-                if var entry = settings.autoReply(peerId: peerId) {
-                    entry.isEnabled = value
-                    settings.setAutoReply(entry)
+            let apply = {
+                AgentSettingsStore.shared.update { settings in
+                    if var entry = settings.autoReply(peerId: peerId) {
+                        entry.isEnabled = value
+                        settings.setAutoReply(entry)
+                    }
                 }
+            }
+            if value {
+                AgentConsentUI.request(context: context, present: { controller in
+                    presentControllerImpl?(controller)
+                }, completion: { granted in
+                    if granted {
+                        apply()
+                    } else {
+                        settingsPromise.set(AgentSettingsStore.shared.current)
+                    }
+                })
+            } else {
+                apply()
             }
         },
         clearAutoReplies: {
@@ -398,6 +430,16 @@ func agentSettingsController(context: AccountContext, clearHistory: @escaping ()
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let strings = AgentStrings(languageCode: presentationData.strings.baseLanguageCode)
             presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: strings.clearHistoryDone, timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return false }))
+        },
+        toggleConsent: {
+            let present: (ViewController) -> Void = { controller in
+                presentControllerImpl?(controller)
+            }
+            if AgentConsent.isGranted(AgentSettingsStore.shared.current) {
+                AgentConsentUI.confirmRevoke(context: context, present: present)
+            } else {
+                AgentConsentUI.request(context: context, present: present, completion: { _ in })
+            }
         }
     )
 
@@ -419,6 +461,8 @@ func agentSettingsController(context: AccountContext, clearHistory: @escaping ()
         let model = settings.currentModel
         entries.append(.model(strings.model, model.isEmpty ? strings.modelNotSelected : model))
         entries.append(.connectionInfo(strings.apiKeyInfo))
+        entries.append(.consent(strings.consentRow, AgentConsent.isGranted(settings) ? strings.consentGranted : strings.consentNotGranted))
+        entries.append(.consentInfo(strings.consentInfo))
         entries.append(.personaHeader(strings.personaSection))
         entries.append(.persona(strings.personaPlaceholder, state.personaText, version))
         entries.append(.personaInfo(strings.personaInfo))

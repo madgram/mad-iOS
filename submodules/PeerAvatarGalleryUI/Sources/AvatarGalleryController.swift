@@ -61,6 +61,31 @@ private func avatarGalleryEntryWithVideoRepresentations(_ entry: AvatarGalleryEn
     }
 }
 
+private struct ProfilePhotosFetchKey: Equatable {
+    let peerId: EnginePeer.Id
+    let representations: [ImageRepresentationWithReference]
+    let videoRepresentations: [VideoRepresentationWithReference]
+    let secondEntryId: EngineMedia.Id?
+    let lastEntryId: EngineMedia.Id?
+}
+
+private struct ProfilePhotosFetchInput {
+    let peer: EnginePeer
+    let firstEntry: AvatarGalleryEntry
+    let secondEntry: TelegramMediaImage?
+    let lastEntry: TelegramMediaImage?
+
+    var key: ProfilePhotosFetchKey {
+        return ProfilePhotosFetchKey(
+            peerId: self.peer.id,
+            representations: self.firstEntry.representations,
+            videoRepresentations: self.firstEntry.videoRepresentations,
+            secondEntryId: self.secondEntry?.imageId,
+            lastEntryId: self.lastEntry?.imageId
+        )
+    }
+}
+
 public func peerInfoProfilePhotos(context: AccountContext, peerId: EnginePeer.Id) -> Signal<Any, NoError> {
     return context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
     |> mapToSignal { peer -> Signal<[AvatarGalleryEntry]?, NoError> in
@@ -74,7 +99,7 @@ public func peerInfoProfilePhotos(context: AccountContext, peerId: EnginePeer.Id
         if let entries = entries {
             if var firstEntry = entries.first {
                 return context.account.postbox.peerView(id: peerId)
-                |> mapToSignal { peerView -> Signal<(Bool, [AvatarGalleryEntry])?, NoError>in
+                |> map { peerView -> ProfilePhotosFetchInput? in
                     if let peer = peerViewMainPeer(peerView) {
                         var secondEntry: TelegramMediaImage?
                         var lastEntry: TelegramMediaImage?
@@ -97,11 +122,20 @@ public func peerInfoProfilePhotos(context: AccountContext, peerId: EnginePeer.Id
                                 }
                             }
                         }
-                        return fetchedAvatarGalleryEntries(engine: context.engine, account: context.account, peer: EnginePeer(peer), firstEntry: firstEntry, secondEntry: secondEntry, lastEntry: lastEntry)
-                        |> map(Optional.init)
+                        return ProfilePhotosFetchInput(peer: EnginePeer(peer), firstEntry: firstEntry, secondEntry: secondEntry, lastEntry: lastEntry)
                     } else {
+                        return nil
+                    }
+                }
+                |> distinctUntilChanged(isEqual: { lhs, rhs in
+                    return lhs?.key == rhs?.key
+                })
+                |> mapToSignal { input -> Signal<(Bool, [AvatarGalleryEntry])?, NoError> in
+                    guard let input else {
                         return .single(nil)
                     }
+                    return fetchedAvatarGalleryEntries(engine: context.engine, account: context.account, peer: input.peer, firstEntry: input.firstEntry, secondEntry: input.secondEntry, lastEntry: input.lastEntry)
+                    |> map(Optional.init)
                 }
             } else {
                 return .single((true, []))
@@ -1240,5 +1274,19 @@ public class AvatarGalleryController: ViewController, StandalonePresentableContr
                 self._hiddenMedia.set(.single(firstEntry))
             }
         }
+    }
+}
+
+extension AvatarGalleryController: KeyShortcutResponder {
+    /// Escape closes the viewer, the screen on top, never the screen under it.
+    public var keyShortcuts: [KeyShortcut] {
+        return [
+            KeyShortcut(
+                input: UIKeyCommand.inputEscape,
+                action: { [weak self] in
+                    self?.dismiss(forceAway: false)
+                }
+            )
+        ]
     }
 }

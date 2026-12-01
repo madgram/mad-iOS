@@ -21,6 +21,7 @@ private final class LocalMessageArchiveControllerArguments {
     let toggleExclusion: (Int32, Bool) -> Void
     let clearMedia: () -> Void
     let clearArchive: () -> Void
+    let openTopChats: () -> Void
     let showInfo: (String, UIView) -> Void
 
     init(
@@ -35,6 +36,7 @@ private final class LocalMessageArchiveControllerArguments {
         toggleExclusion: @escaping (Int32, Bool) -> Void,
         clearMedia: @escaping () -> Void,
         clearArchive: @escaping () -> Void,
+        openTopChats: @escaping () -> Void,
         showInfo: @escaping (String, UIView) -> Void
     ) {
         self.toggleSaveDeletedMessages = toggleSaveDeletedMessages
@@ -48,6 +50,7 @@ private final class LocalMessageArchiveControllerArguments {
         self.toggleExclusion = toggleExclusion
         self.clearMedia = clearMedia
         self.clearArchive = clearArchive
+        self.openTopChats = openTopChats
         self.showInfo = showInfo
     }
 }
@@ -301,7 +304,9 @@ private enum LocalMessageArchiveEntry: ItemListNodeEntry {
                 action: arguments.selectDisappearingMediaLimit
             )
         case let .usage(value):
-            return ItemListDisclosureItem(presentationData: presentationData, title: strings.archiveUsage, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return ItemListDisclosureItem(presentationData: presentationData, title: strings.archiveUsage, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                arguments.openTopChats()
+            })
         case .clearMedia:
             return ItemListActionItem(presentationData: presentationData, title: strings.clearMedia, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: arguments.clearMedia)
         case .clearArchive:
@@ -312,6 +317,7 @@ private enum LocalMessageArchiveEntry: ItemListNodeEntry {
 
 public func localMessageArchiveSettingsController(context: AccountContext) -> ViewController {
     var presentController: ((ViewController) -> Void)?
+    var pushController: ((ViewController) -> Void)?
     var presentTooltip: ((String, UIView) -> Void)?
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let initialStrings = presentationData.strings.localFeatures.localMessageArchive
@@ -320,11 +326,11 @@ public func localMessageArchiveSettingsController(context: AccountContext) -> Vi
     |> map { entry -> DeletedMessageArchiveSettings in
         return entry?.get(DeletedMessageArchiveSettings.self) ?? .defaultSettings
     }
-    let stats = Promise<DeletedMessageArchiveStats>()
+    let stats = Promise<DeletedMessageArchiveStats?>()
+    stats.set(.single(nil) |> then(context.engine.messages.deletedMessageArchiveStats() |> map(Optional.init)))
     let refreshStats: () -> Void = {
-        stats.set(context.engine.messages.deletedMessageArchiveStats())
+        stats.set(context.engine.messages.deletedMessageArchiveStats() |> map(Optional.init))
     }
-    refreshStats()
 
     let arguments = LocalMessageArchiveControllerArguments(
         toggleSaveDeletedMessages: { value in
@@ -443,6 +449,9 @@ public func localMessageArchiveSettingsController(context: AccountContext) -> Vi
                 refreshStats()
             })
         },
+        openTopChats: {
+            pushController?(localMessageArchiveTopChatsController(context: context))
+        },
         showInfo: { text, sourceView in
             presentTooltip?(text, sourceView)
         }
@@ -451,11 +460,16 @@ public func localMessageArchiveSettingsController(context: AccountContext) -> Vi
     let signal = combineLatest(context.sharedContext.presentationData, settings, stats.get())
     |> map { presentationData, settings, stats -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let strings = presentationData.strings.localFeatures.localMessageArchive
-        let usage = strings.usage(
-            stats.messageCount,
-            stats.versionCount,
-            dataSizeString(stats.mediaSize, formatting: DataSizeStringFormatting(presentationData: presentationData))
-        )
+        let usage: String
+        if let stats {
+            usage = strings.usage(
+                stats.messageCount,
+                stats.versionCount,
+                dataSizeString(stats.mediaSize, formatting: DataSizeStringFormatting(presentationData: presentationData))
+            )
+        } else {
+            usage = "…"
+        }
         let archiveEnabled = settings.isEnabled
         let extras = presentationData.strings.localFeatures.extras
         let entries: [LocalMessageArchiveEntry] = [
@@ -502,6 +516,9 @@ public func localMessageArchiveSettingsController(context: AccountContext) -> Vi
     let controller = ItemListController(context: context, state: signal)
     presentController = { [weak controller] child in
         controller?.present(child, in: .window(.root))
+    }
+    pushController = { [weak controller] child in
+        controller?.push(child)
     }
     var currentTooltipController: TooltipController?
     presentTooltip = { [weak controller] text, sourceView in

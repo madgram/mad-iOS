@@ -8,6 +8,7 @@ final class MadSettingsSearchController: ViewController, UITableViewDataSource, 
     private let context: AccountContext
     private let presentationData: PresentationData
     private let items: [SettingsSearchableItem]
+    private let index: SettingsSearchIndex
     private var results: [SettingsSearchableItem] = []
     private let searchBar = UISearchBar()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
@@ -23,6 +24,7 @@ final class MadSettingsSearchController: ViewController, UITableViewDataSource, 
             seen.insert(item.title)
             return true
         }.sorted(by: { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending })
+        self.index = SettingsSearchIndex(items: self.items)
         self.results = self.items
         super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: self.presentationData))
         self.title = self.presentationData.strings.Common_Search
@@ -69,16 +71,8 @@ final class MadSettingsSearchController: ViewController, UITableViewDataSource, 
     }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if query.isEmpty {
-            self.results = self.items
-        } else {
-            let words = query.split(separator: " ").map(String.init)
-            self.results = self.items.filter { item in
-                let haystack = ([item.title] + item.alternate + item.breadcrumbs).joined(separator: " ").lowercased()
-                return words.allSatisfy { haystack.contains($0) }
-            }
-        }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.results = query.isEmpty ? self.items : self.index.search(query)
         self.tableView.reloadData()
     }
 

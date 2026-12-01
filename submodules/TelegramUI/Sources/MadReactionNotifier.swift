@@ -23,6 +23,8 @@ final class MadReactionNotifier {
     private var settings: EngineGlobalNotificationSettings.ReactionSettings?
     private var settingsDisposable: Disposable?
     private var recent: [String: Double] = [:]
+    private var unseenReactionDisposables: [EnginePeer.Id: Disposable] = [:]
+    private var peersWithUnseenReactions = Set<EnginePeer.Id>()
 
     private init(context: AccountContext) {
         self.context = context
@@ -41,6 +43,45 @@ final class MadReactionNotifier {
     deinit {
         self.disposable?.dispose()
         self.settingsDisposable?.dispose()
+        for disposable in self.unseenReactionDisposables.values {
+            disposable.dispose()
+        }
+    }
+
+    private func trackUnseenReactions(peerId: EnginePeer.Id) {
+        if self.unseenReactionDisposables[peerId] != nil {
+            return
+        }
+        self.unseenReactionDisposables[peerId] = (self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: nil)
+        |> map { counts -> Bool in
+            return counts.reactionCount > 0
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).start(next: { [weak self] hasUnseen in
+            guard let self else {
+                return
+            }
+            if hasUnseen {
+                self.peersWithUnseenReactions.insert(peerId)
+                return
+            }
+            guard self.peersWithUnseenReactions.remove(peerId) != nil else {
+                return
+            }
+            self.unseenReactionDisposables.removeValue(forKey: peerId)?.dispose()
+            let threadIdentifier = MadReactionNotifier.threadIdentifier(peerId: peerId)
+            let center = UNUserNotificationCenter.current()
+            center.getDeliveredNotifications { notifications in
+                let identifiers = notifications.filter { $0.request.content.threadIdentifier == threadIdentifier }.map(\.request.identifier)
+                if !identifiers.isEmpty {
+                    center.removeDeliveredNotifications(withIdentifiers: identifiers)
+                }
+            }
+        })
+    }
+
+    private static func threadIdentifier(peerId: EnginePeer.Id) -> String {
+        return "mad-reaction-\(peerId.toInt64())"
     }
 
     private func handle(author: EnginePeer, reaction: MessageReaction.Reaction, message: EngineMessage) {
@@ -64,15 +105,22 @@ final class MadReactionNotifier {
             let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.IsContact(id: author.id))
             |> deliverOnMainQueue).start(next: { [weak self] isContact in
                 if isContact {
-                    self?.post(author: author, reaction: reaction, message: message, settings: settings)
+                    self?.postChecked(author: author, reaction: reaction, message: message, settings: settings)
                 }
             })
         } else {
-            self.post(author: author, reaction: reaction, message: message, settings: settings)
+            self.postChecked(author: author, reaction: reaction, message: message, settings: settings)
         }
     }
 
-    private func post(author: EnginePeer, reaction: MessageReaction.Reaction, message: EngineMessage, settings: EngineGlobalNotificationSettings.ReactionSettings) {
+    private func postChecked(author: EnginePeer, reaction: MessageReaction.Reaction, message: EngineMessage, settings: EngineGlobalNotificationSettings.ReactionSettings) {
+        let _ = (madIsInLockedSection(engine: self.context.engine, peerId: message.id.peerId)
+        |> deliverOnMainQueue).start(next: { [weak self] hidden in
+            self?.post(author: author, reaction: reaction, message: message, settings: settings, hidden: hidden)
+        })
+    }
+
+    private func post(author: EnginePeer, reaction: MessageReaction.Reaction, message: EngineMessage, settings: EngineGlobalNotificationSettings.ReactionSettings, hidden: Bool) {
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         let strings = presentationData.strings.localFeatures.more
         let reactionText: String
@@ -90,7 +138,7 @@ final class MadReactionNotifier {
                 return false
             }) ?? false
         }
-        let isLockedChat = MadChatLockSession.shared.isLockedChat(peerId: message.id.peerId.toInt64())
+        let isLockedChat = MadChatLockSession.shared.isLockedChat(peerId: message.id.peerId.toInt64()) || hidden
         var text = message.text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
         if text.count > 60 {
             text = String(text.prefix(60)) + "…"
@@ -99,7 +147,7 @@ final class MadReactionNotifier {
             text = strings.reactionNotificationMessage
         }
         let content = UNMutableNotificationContent()
-        if settings.hideSender == .hide {
+        if settings.hideSender == .hide || hidden {
             content.title = strings.reactionNotificationTitle
         } else {
             var title = author.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)
@@ -110,9 +158,10 @@ final class MadReactionNotifier {
         }
         content.body = strings.reactionNotification(reactionText, text)
         content.sound = .default
-        content.threadIdentifier = "mad-reaction-\(message.id.peerId.toInt64())"
+        content.threadIdentifier = MadReactionNotifier.threadIdentifier(peerId: message.id.peerId)
         content.userInfo = ["madAgentNote": true, "peerId": message.id.peerId.toInt64()]
         let request = UNNotificationRequest(identifier: "mad-reaction-\(UUID().uuidString)", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        self.trackUnseenReactions(peerId: message.id.peerId)
     }
 }

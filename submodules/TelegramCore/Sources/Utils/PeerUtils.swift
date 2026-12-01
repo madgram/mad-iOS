@@ -1,15 +1,30 @@
 import Foundation
 import Postbox
+import SwiftSignalKit
 
 public let anonymousSavedMessagesId: Int64 = 2666000
 
 public extension RestrictionRule {
     // The server may join several platforms with a dash ("ios-android").
     func appliesTo(platform: String, contentSettings: ContentSettings) -> Bool {
+        let ignoresPlatform = MadContentRestrictions.ignoresPlatformRestrictions
         return self.platform.split(separator: "-").contains(where: { component in
             let component = String(component)
-            return component == "all" || component == platform || contentSettings.addContentRestrictionReasons.contains(component)
+            return component == "all" || (component == platform && !ignoresPlatform) || contentSettings.addContentRestrictionReasons.contains(component)
         })
+    }
+}
+
+public enum MadContentRestrictions {
+    private static let value = Atomic<Bool>(value: false)
+
+    public static var ignoresPlatformRestrictions: Bool {
+        get {
+            return self.value.with { $0 }
+        }
+        set {
+            let _ = self.value.swap(newValue)
+        }
     }
 }
 

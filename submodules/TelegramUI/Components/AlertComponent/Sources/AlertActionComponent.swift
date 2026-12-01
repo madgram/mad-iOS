@@ -149,19 +149,20 @@ final class AlertActionComponent: Component {
             } else {
                 effectiveTitleFont = component.theme.font == .bold ? boldTitleFont : titleFont
             }
-            let attributedString = NSMutableAttributedString(string: component.title, font: effectiveTitleFont, textColor: .white, paragraphAlignment: .center)
-            if let range = attributedString.string.range(of: "$") {
-                attributedString.addAttribute(.attachment, value: UIImage(bundleImageName: "Item List/PremiumIcon")!, range: NSRange(range, in: attributedString.string))
-                attributedString.addAttribute(.foregroundColor, value: UIColor.white, range: NSRange(range, in: attributedString.string))
-                attributedString.addAttribute(.baselineOffset, value: 2.0, range: NSRange(range, in: attributedString.string))
-            }
-                  
             // Classic: 12.0 drew a disabled action's title in the action sheet's disabled color.
             var titleColor = component.theme.foreground
             if isClassic && !self.isEnabled {
                 titleColor = environment[AlertComponentEnvironment.self].theme.actionSheet.disabledActionTextColor
             }
-
+            // The title is drawn in the button's colour rather than tinted as a layer: a layer tint would recolour emoji
+            // too. The Premium icon attachment takes its range's foreground colour.
+            let attributedString = NSMutableAttributedString(string: component.title, font: effectiveTitleFont, textColor: titleColor, paragraphAlignment: .center)
+            if let range = attributedString.string.range(of: "$") {
+                attributedString.addAttribute(.attachment, value: UIImage(bundleImageName: "Item List/PremiumIcon")!, range: NSRange(range, in: attributedString.string))
+                attributedString.addAttribute(.foregroundColor, value: component.theme.foreground, range: NSRange(range, in: attributedString.string))
+                attributedString.addAttribute(.baselineOffset, value: 2.0, range: NSRange(range, in: attributedString.string))
+            }
+                  
             // VoiceOver: one button named by its title ("$" stands for the Premium icon and is not read).
             self.isAccessibilityElement = true
             self.accessibilityLabel = component.title.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces)
@@ -173,8 +174,7 @@ final class AlertActionComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(attributedString),
                     horizontalAlignment: .center,
-                    maximumNumberOfLines: 1,
-                    tintColor: titleColor
+                    maximumNumberOfLines: 1
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - titlePadding * 2.0, height: availableSize.height)

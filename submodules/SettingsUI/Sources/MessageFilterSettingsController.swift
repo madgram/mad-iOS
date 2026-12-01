@@ -13,6 +13,7 @@ private final class MessageFilterControllerArguments {
     let setHideBlockedUsers: (Bool) -> Void
     let setPeerIdWithRevealedOptions: (EnginePeer.Id?, EnginePeer.Id?) -> Void
     let removePeer: (EnginePeer.Id) -> Void
+    let unmutePeer: (EnginePeer.Id) -> Void
     let openPeer: (EnginePeer) -> Void
     let showInfo: (String, UIView) -> Void
     let context: AccountContext
@@ -22,6 +23,7 @@ private final class MessageFilterControllerArguments {
         setHideBlockedUsers: @escaping (Bool) -> Void,
         setPeerIdWithRevealedOptions: @escaping (EnginePeer.Id?, EnginePeer.Id?) -> Void,
         removePeer: @escaping (EnginePeer.Id) -> Void,
+        unmutePeer: @escaping (EnginePeer.Id) -> Void,
         openPeer: @escaping (EnginePeer) -> Void,
         showInfo: @escaping (String, UIView) -> Void
     ) {
@@ -29,6 +31,7 @@ private final class MessageFilterControllerArguments {
         self.setHideBlockedUsers = setHideBlockedUsers
         self.setPeerIdWithRevealedOptions = setPeerIdWithRevealedOptions
         self.removePeer = removePeer
+        self.unmutePeer = unmutePeer
         self.openPeer = openPeer
         self.showInfo = showInfo
     }
@@ -37,6 +40,7 @@ private final class MessageFilterControllerArguments {
 private enum MessageFilterSection: Int32 {
     case blocked
     case hiddenPeers
+    case mutedPeers
 }
 
 private enum MessageFilterEntry: ItemListNodeEntry {
@@ -46,6 +50,10 @@ private enum MessageFilterEntry: ItemListNodeEntry {
     case hiddenPeersEmpty(String)
     case hiddenPeer(Int32, EnginePeer, Bool)
     case hiddenPeersInfo(String)
+    case mutedPeersHeader(String)
+    case mutedPeersEmpty(String)
+    case mutedPeer(Int32, EnginePeer, Bool)
+    case mutedPeersInfo(String)
 
     var section: ItemListSectionId {
         switch self {
@@ -53,6 +61,8 @@ private enum MessageFilterEntry: ItemListNodeEntry {
             return MessageFilterSection.blocked.rawValue
         case .hiddenPeersHeader, .hiddenPeersEmpty, .hiddenPeer, .hiddenPeersInfo:
             return MessageFilterSection.hiddenPeers.rawValue
+        case .mutedPeersHeader, .mutedPeersEmpty, .mutedPeer, .mutedPeersInfo:
+            return MessageFilterSection.mutedPeers.rawValue
         }
     }
 
@@ -70,6 +80,14 @@ private enum MessageFilterEntry: ItemListNodeEntry {
             return 100 + index
         case .hiddenPeersInfo:
             return 10000
+        case .mutedPeersHeader:
+            return 10001
+        case .mutedPeersEmpty:
+            return 10002
+        case let .mutedPeer(index, _, _):
+            return 10100 + index
+        case .mutedPeersInfo:
+            return 20000
         }
     }
 
@@ -85,8 +103,10 @@ private enum MessageFilterEntry: ItemListNodeEntry {
             return lhsText == rhsText
         case let (.hiddenPeer(lhsIndex, lhsPeer, lhsRevealed), .hiddenPeer(rhsIndex, rhsPeer, rhsRevealed)):
             return lhsIndex == rhsIndex && lhsPeer == rhsPeer && lhsRevealed == rhsRevealed
-        case let (.hiddenPeersInfo(lhsText), .hiddenPeersInfo(rhsText)):
+        case let (.hiddenPeersInfo(lhsText), .hiddenPeersInfo(rhsText)), let (.mutedPeersHeader(lhsText), .mutedPeersHeader(rhsText)), let (.mutedPeersEmpty(lhsText), .mutedPeersEmpty(rhsText)), let (.mutedPeersInfo(lhsText), .mutedPeersInfo(rhsText)):
             return lhsText == rhsText
+        case let (.mutedPeer(lhsIndex, lhsPeer, lhsRevealed), .mutedPeer(rhsIndex, rhsPeer, rhsRevealed)):
+            return lhsIndex == rhsIndex && lhsPeer == rhsPeer && lhsRevealed == rhsRevealed
         default:
             return false
         }
@@ -114,8 +134,40 @@ private enum MessageFilterEntry: ItemListNodeEntry {
                 style: .blocks,
                 updated: arguments.setHideBlockedUsers
             )
-        case let .hideBlockedUsersInfo(text), let .hiddenPeersEmpty(text), let .hiddenPeersInfo(text):
+        case let .hideBlockedUsersInfo(text), let .hiddenPeersEmpty(text), let .hiddenPeersInfo(text), let .mutedPeersEmpty(text), let .mutedPeersInfo(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        case let .mutedPeersHeader(text):
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+        case let .mutedPeer(_, peer, revealed):
+            let revealOptions = ItemListPeerItemRevealOptions(options: [ItemListPeerItemRevealOption(type: .destructive, title: presentationData.strings.localFeatures.more.pack.unmute, action: {
+                arguments.unmutePeer(peer.id)
+            })])
+            return ItemListPeerItem(
+                presentationData: presentationData,
+                systemStyle: .glass,
+                dateTimeFormat: presentationData.dateTimeFormat,
+                nameDisplayOrder: presentationData.nameDisplayOrder,
+                context: arguments.context,
+                peer: peer,
+                presence: nil,
+                text: .none,
+                label: .text("✕", .custom(Font.regular(20.0)), presentationData.theme.list.itemDestructiveColor, false),
+                editing: ItemListPeerItemEditing(editable: true, editing: false, revealed: revealed),
+                revealOptions: revealOptions,
+                switchValue: nil,
+                enabled: true,
+                selectable: true,
+                sectionId: self.section,
+                action: {
+                    arguments.unmutePeer(peer.id)
+                },
+                setPeerIdWithRevealedOptions: { previousId, id in
+                    arguments.setPeerIdWithRevealedOptions(previousId, id)
+                },
+                removePeer: { peerId in
+                    arguments.unmutePeer(peerId)
+                }
+            )
         case let .hiddenPeersHeader(text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .hiddenPeer(_, peer, revealed):
@@ -180,9 +232,18 @@ public func messageFilterSettingsController(context: AccountContext) -> ViewCont
                 return current
             }
         },
+        unmutePeer: { peerId in
+            MadStores.mutedSenders.update { value in
+                var value = value
+                value.remove(peerId.toInt64())
+                return value
+            }
+        },
         openPeer: { peer in
-            if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                pushControllerImpl?(controller)
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .generic, push: { controller in
+                    pushControllerImpl?(controller)
+                })
             }
         },
         showInfo: { text, sourceView in
@@ -202,10 +263,23 @@ public func messageFilterSettingsController(context: AccountContext) -> ViewCont
         }
     }
 
-    let signal = combineLatest(context.sharedContext.presentationData, hiddenPeers, revealedPeerId.get())
-    |> map { presentationData, settingsAndPeers, revealedPeerId -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let mutedPeers = MadStores.mutedSenders.signal()
+    |> mapToSignal { ids -> Signal<[EnginePeer], NoError> in
+        let peerIds = ids.sorted().map { EnginePeer.Id($0) }
+        if peerIds.isEmpty {
+            return .single([])
+        }
+        return context.engine.data.get(EngineDataMap(peerIds.map { TelegramEngine.EngineData.Item.Peer.Peer(id: $0) }))
+        |> map { peers -> [EnginePeer] in
+            return peerIds.compactMap { peers[$0].flatMap { $0 } }
+        }
+    }
+
+    let signal = combineLatest(context.sharedContext.presentationData, hiddenPeers, mutedPeers, revealedPeerId.get())
+    |> map { presentationData, settingsAndPeers, mutedPeers, revealedPeerId -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let (settings, peers) = settingsAndPeers
         let strings = presentationData.strings.localFeatures.messageFilter
+        let pack = presentationData.strings.localFeatures.more.pack
 
         var entries: [MessageFilterEntry] = [
             .hideBlockedUsers(settings.hideBlockedUsersMessages),
@@ -219,6 +293,15 @@ public func messageFilterSettingsController(context: AccountContext) -> ViewCont
                 entries.append(.hiddenPeer(Int32(index), peer, peer.id == revealedPeerId))
             }
             entries.append(.hiddenPeersInfo(strings.hiddenPeersInfo))
+        }
+        entries.append(.mutedPeersHeader(pack.mutedPeersSection.uppercased()))
+        if mutedPeers.isEmpty {
+            entries.append(.mutedPeersEmpty(pack.mutedPeersEmpty))
+        } else {
+            for (index, peer) in mutedPeers.enumerated() {
+                entries.append(.mutedPeer(Int32(index), peer, peer.id == revealedPeerId))
+            }
+            entries.append(.mutedPeersInfo(pack.mutedPeersInfo))
         }
 
         return (

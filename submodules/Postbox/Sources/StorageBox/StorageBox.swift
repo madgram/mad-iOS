@@ -314,6 +314,7 @@ public final class StorageBox {
             if let value = self.valueBox.get(self.contentTypeStatsTable, key: key) {
                 value.read(&currentSize, offset: 0, length: 8)
             }
+            let previousSize = currentSize
             
             currentSize += delta
             
@@ -328,7 +329,7 @@ public final class StorageBox {
                 })
             })
             
-            self.totalSize += delta
+            self.totalSize += currentSize - previousSize
         }
         
         private func internalAddSize(peerId: Int64, contentType: UInt8, delta: Int64) {
@@ -492,35 +493,51 @@ public final class StorageBox {
             return peerIds
         }
         
+        private func internalUpdateExisting(id: Data, size: Int64) -> Bool {
+            let hashId = md5Hash(id)
+            
+            let mainKey = ValueBoxKey(length: 16)
+            mainKey.setData(0, value: hashId.data)
+            
+            guard let currentInfoValue = self.valueBox.get(self.hashIdToInfoTable, key: mainKey) else {
+                return false
+            }
+            var info = ItemInfo(buffer: currentInfoValue)
+            if info.size == size {
+                return true
+            }
+            
+            let sizeDelta = size - info.size
+            info.size = size
+            self.valueBox.set(self.hashIdToInfoTable, key: mainKey, value: info.serialize())
+            
+            self.internalAddSize(contentType: info.contentType, delta: sizeDelta)
+            for peerId in self.peerIdsReferencing(hashId: hashId) {
+                self.internalAddSize(peerId: peerId, contentType: info.contentType, delta: sizeDelta)
+            }
+            return true
+        }
+        
         func update(id: Data, size: Int64) {
             self.beginInternalTransaction {
                 self.valueBox.begin()
                 
-                let hashId = md5Hash(id)
-                
-                let mainKey = ValueBoxKey(length: 16)
-                mainKey.setData(0, value: hashId.data)
-                
-                if let currentInfoValue = self.valueBox.get(self.hashIdToInfoTable, key: mainKey) {
-                    var info = ItemInfo(buffer: currentInfoValue)
-                    
-                    var sizeDelta: Int64 = 0
-                    if info.size != size {
-                        sizeDelta = size - info.size
-                        info.size = size
-                        
-                        self.valueBox.set(self.hashIdToInfoTable, key: mainKey, value: info.serialize())
-                    }
-                    
-                    if sizeDelta != 0 {
-                        self.internalAddSize(contentType: info.contentType, delta: sizeDelta)
-                    }
-                    
-                    for peerId in self.peerIdsReferencing(hashId: hashId) {
-                        self.internalAddSize(peerId: peerId, contentType: info.contentType, delta: sizeDelta)
-                    }
-                } else {
+                if !self.internalUpdateExisting(id: id, size: size) {
                     self.internalAdd(reference: StorageBox.Reference(peerId: 0, messageNamespace: 0, messageId: 0), to: id, contentType: 0, size: size)
+                }
+                
+                self.valueBox.commit()
+                
+                self.incrementalUpdateTotalSize()
+            }
+        }
+        
+        func updateExistingSizes(_ items: [(id: Data, size: Int64)]) {
+            self.beginInternalTransaction {
+                self.valueBox.begin()
+                
+                for (id, size) in items {
+                    let _ = self.internalUpdateExisting(id: id, size: size)
                 }
                 
                 self.valueBox.commit()
@@ -754,6 +771,46 @@ public final class StorageBox {
                 }
                 
                 completion((ids, nextId))
+            }
+        }
+        
+        func enumerateItemSizes(startingWith startId: Data?, limit: Int, completion: @escaping ((items: [(id: Data, size: Int64)], nextStartId: Data?)) -> Void) {
+            self.beginInternalTransaction {
+                self.valueBox.begin()
+                
+                let startKey: ValueBoxKey
+                if let startId = startId, startId.count == 16 {
+                    startKey = ValueBoxKey(length: 16)
+                    startKey.setData(0, value: startId)
+                } else {
+                    startKey = ValueBoxKey(length: 1)
+                    startKey.setUInt8(0, value: 0)
+                }
+                
+                let endKey = ValueBoxKey(length: 16)
+                for i in 0 ..< 16 {
+                    endKey.setUInt8(i, value: 0xff)
+                }
+                
+                var items: [(id: Data, size: Int64)] = []
+                var nextKey: ValueBoxKey?
+                self.valueBox.range(self.hashIdToInfoTable, start: startKey, end: endKey, values: { key, value in
+                    nextKey = key
+                    
+                    let info = ItemInfo(buffer: value)
+                    items.append((info.id, info.size))
+                    
+                    return true
+                }, limit: limit)
+                
+                self.valueBox.commit()
+                
+                var nextId = nextKey?.getData(0, length: 16)
+                if nextId == startId {
+                    nextId = nil
+                }
+                
+                completion((items, nextId))
             }
         }
         
@@ -1067,6 +1124,12 @@ public final class StorageBox {
         })
     }
     
+    public func releaseMemory() {
+        self.impl.with { impl in
+            impl.valueBox.releaseMemory()
+        }
+    }
+
     public func add(reference: Reference, to id: Data, contentType: UInt8) {
         self.impl.with { impl in
             impl.add(reference: reference, to: id, contentType: contentType, size: nil)
@@ -1193,6 +1256,23 @@ public final class StorageBox {
             })
             
             return EmptyDisposable
+        }
+    }
+    
+    public func enumerateItemSizes(startingWith startId: Data?, limit: Int) -> Signal<(items: [(id: Data, size: Int64)], nextStartId: Data?), NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            impl.enumerateItemSizes(startingWith: startId, limit: limit, completion: { result in
+                subscriber.putNext(result)
+                subscriber.putCompletion()
+            })
+            
+            return EmptyDisposable
+        }
+    }
+    
+    public func updateExistingSizes(_ items: [(id: Data, size: Int64)]) {
+        self.impl.with { impl in
+            impl.updateExistingSizes(items)
         }
     }
     

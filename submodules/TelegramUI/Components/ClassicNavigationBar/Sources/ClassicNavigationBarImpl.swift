@@ -1076,6 +1076,9 @@ public final class ClassicNavigationBarImpl: ASDisplayNode, NavigationBar {
     public func putBack() {
     }
 
+    public func readaptGlassToBackdrop() {
+    }
+
     public func updateTransition(role: NavigationBarTransitionRole?, fraction: CGFloat, transition: ContainedViewLayoutTransition) {
     }
 

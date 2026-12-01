@@ -104,11 +104,12 @@ public struct LocallyTranscribedAudio {
     public var isFinal: Bool
 }
 
-public func transcribeAudio(path: String, appLocale: String) -> Signal<LocallyTranscribedAudio?, NoError> {
+public func transcribeAudio(path: String, appLocale: String, preferredLocale: String? = nil) -> Signal<LocallyTranscribedAudio?, NoError> {
     var signals: [Signal<TranscriptionResult?, NoError>] = []
     var locales: [String] = []
-    if !locales.contains(Locale.current.identifier) {
-        locales.append(Locale.current.identifier)
+    let primaryLocale = preferredLocale ?? Locale.current.identifier
+    if !locales.contains(primaryLocale) {
+        locales.append(primaryLocale)
     }
     if locales.isEmpty {
         locales.append("en-US")

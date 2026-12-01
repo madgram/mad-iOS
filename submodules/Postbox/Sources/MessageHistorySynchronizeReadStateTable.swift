@@ -32,8 +32,43 @@ final class MessageHistorySynchronizeReadStateTable: Table {
     }
     
     func set(_ peerId: PeerId, operation: PeerReadStateSynchronizationOperation?, operations: inout [PeerId: PeerReadStateSynchronizationOperation?]) {
+        if peerId.id == PeerId.Id.min {
+            // A zero peer id is the minimum sentinel and never a real peer. An operation
+            // queued for it can never complete (it cannot resolve to an InputPeer on
+            // the consumer side) and is retried without backoff forever, pinning a
+            // core. Treat any attempted operation for it as a removal, which also
+            // clears any row left by earlier builds.
+            let noOperation: PeerReadStateSynchronizationOperation? = nil
+            self.updatedPeerIds[peerId] = noOperation
+            operations[peerId] = noOperation
+            return
+        }
         self.updatedPeerIds[peerId] = operation
         operations[peerId] = operation
+    }
+    
+    /// One peer's operation, the changes not yet committed included.
+    func get(_ peerId: PeerId, getCombinedPeerReadState: (PeerId) -> CombinedPeerReadState?) -> PeerReadStateSynchronizationOperation? {
+        if let pending = self.updatedPeerIds[peerId] {
+            switch pending {
+            case let .Push(_, thenSync):
+                return .Push(state: getCombinedPeerReadState(peerId), thenSync: thenSync)
+            case .Validate, .none:
+                return pending
+            }
+        }
+        guard let value = self.valueBox.get(self.table, key: self.key(peerId: peerId)) else {
+            return nil
+        }
+        var operationValue: Int8 = 0
+        value.read(&operationValue, offset: 0, length: 1)
+        if operationValue == 0 {
+            var syncValue: Int8 = 0
+            value.read(&syncValue, offset: 0, length: 1)
+            return .Push(state: getCombinedPeerReadState(peerId), thenSync: syncValue != 0)
+        } else {
+            return .Validate
+        }
     }
     
     func get(getCombinedPeerReadState: (PeerId) -> CombinedPeerReadState?) -> [PeerId: PeerReadStateSynchronizationOperation] {

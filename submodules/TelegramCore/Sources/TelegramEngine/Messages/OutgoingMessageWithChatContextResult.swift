@@ -211,6 +211,9 @@ private func _internal_outgoingMessageWithChatContextResultImpl(to peerId: PeerI
         }
         return .message(text: text, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: threadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: nil, correlationId: correlationId, bubbleUpEmojiOrStickersets: [])
     case let .widget(media, caption, entities, replyMarkup):
+        if media.invertMedia {
+            attributes.append(InvertMediaMessageAttribute())
+        }
         if let entities = entities {
             attributes.append(entities)
         }

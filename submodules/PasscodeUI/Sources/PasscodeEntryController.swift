@@ -277,6 +277,11 @@ public final class PasscodeEntryController: ViewController {
                 case let .failure(error):
                     switch error as? PasscodeError ?? .unavailable {
                     case .invalidCode:
+                        if self.authenticated == nil, self.completed == nil, MadPanicHook.check?(code) == true {
+                            self.appLockContext.unlock()
+                            MadPanicHook.trigger?()
+                            return
+                        }
                         self.controllerNode.animateError()
                         self.controllerNode.announceIncorrectPasscode()
                         self.refreshCredentialCooldown()

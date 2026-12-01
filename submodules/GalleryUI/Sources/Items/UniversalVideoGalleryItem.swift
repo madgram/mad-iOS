@@ -1910,14 +1910,18 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                 self.imageNode = imageNode
             }
             
-            var hasSettingsButton = false
+            var isMessage = false
+            if let contentInfo = item.contentInfo, case .message = contentInfo {
+                isMessage = true
+            }
+            let controls = UniversalVideoGalleryItemControls(isSecret: item.isSecret, isMessage: isMessage, isAnimated: isAnimated, disablePlayerControls: disablePlayerControls, disablePictureInPicture: disablePictureInPicture, forceEnablePictureInPicture: forceEnablePiP)
                         
             var barButtonItems: [UIBarButtonItem] = []
             if hasLinkedStickers {
                 self.displayStickersButton = true
             }
             
-            if forceEnablePiP || (!isAnimated && !disablePlayerControls && !disablePictureInPicture) {
+            if controls.pictureInPicture {
                 /*let rightBarButtonItem = UIBarButtonItem(image: pictureInPictureButtonImage, style: .plain, target: self, action: #selector(self.pictureInPictureButtonPressed))
                 rightBarButtonItem.accessibilityLabel = self.presentationData.strings.Gallery_VoiceOver_PictureInPicture
                 self.pictureInPictureButton = rightBarButtonItem
@@ -1983,22 +1987,24 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     hasMoreButton = true
                 }
                 
-                if !isAnimated && !disablePlayerControls {
-                    hasSettingsButton = true
-                }
-                
                 if hasMoreButton {
                     let moreMenuItem = UIBarButtonItem(customDisplayNode: self.moreBarButton)!
                     moreMenuItem.accessibilityLabel = self.presentationData.strings.Common_More
                     barButtonItems.append(moreMenuItem)
                 }
+            } else if UniversalVideoGalleryItemNode.webPageVideoContent(item) != nil && !isAnimated && !disablePlayerControls {
+                let moreMenuItem = UIBarButtonItem(customDisplayNode: self.moreBarButton)!
+                moreMenuItem.accessibilityLabel = self.presentationData.strings.Common_More
+                barButtonItems.append(moreMenuItem)
             }
 
-            if hasSettingsButton {
+            if controls.settings {
                 self.settingsButtonState = ChatItemGalleryFooterContentNode.SettingsButtonState(
                     speed: nil,
                     quality: nil
                 )
+            } else {
+                self.settingsButtonState = nil
             }
             self._rightBarButtonItems.set(.single(barButtonItems))
         
@@ -3110,6 +3116,11 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
         guard let item = self.item, let videoNode = self.videoNode else {
             return
         }
+        // Secret media stays in its protected viewer: without the content no path (button, link tap, automatic PiP
+        // on leaving the app) can start picture-in-picture.
+        if item.isSecret {
+            return
+        }
         
         if videoNode.getVideoLayer() == nil {
             return
@@ -3261,6 +3272,34 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                 nativePictureInPictureContent.requestExpand()
             }
         }
+    }
+
+    private static func webPageVideoContent(_ item: UniversalVideoGalleryItem?) -> NativeVideoContent? {
+        guard let item, case let .webPage(_, media, _)? = item.contentInfo, let file = media as? TelegramMediaFile, file.isVideo, !file.isAnimated else {
+            return nil
+        }
+        return item.content as? NativeVideoContent
+    }
+
+    private func saveWebPageVideo(_ content: NativeVideoContent) {
+        let _ = (self.context.engine.resources.status(resource: EngineMediaResource(content.fileReference.media.resource))
+        |> take(1)
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] status in
+            guard let self, let controller = self.galleryController() else {
+                return
+            }
+            guard status == .Local else {
+                controller.present(textAlertController(context: self.context, title: nil, text: self.presentationData.strings.Gallery_WaitForVideoDownoad, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
+            let _ = (SaveToCameraRoll.saveToCameraRoll(context: self.context, userLocation: content.userLocation, mediaReference: content.fileReference.abstract)
+            |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
+                guard let self, let controller = self.galleryController() else {
+                    return
+                }
+                controller.present(UndoOverlayController(presentationData: self.presentationData, content: .mediaSaved(text: self.presentationData.strings.Gallery_VideoSaved), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            })
+        })
     }
 
     private func contentInfo() -> (message: Message, file: TelegramMediaFile?, isWebpage: Bool)? {
@@ -3563,8 +3602,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
 
             var topItems: [ContextMenuItem] = []
             var items: [ContextMenuItem] = []
+            let webPageVideoContent = UniversalVideoGalleryItemNode.webPageVideoContent(strongSelf.item)
             
-            if isSettings {
+            if isSettings || webPageVideoContent != nil {
                 let sliderValuePromise = ValuePromise<Double?>(nil)
                 topItems.append(.custom(SliderContextItem(title: strongSelf.presentationData.strings.Gallery_VideoSettings_SpeedControlTitle, minValue: 0.2, maxValue: 2.5, value: status.baseRate, valueChanged: { [weak self] newValue, _ in
                     guard let strongSelf = self, let videoNode = strongSelf.videoNode else {
@@ -3693,8 +3733,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                         }
                     }
                 }
+                if !isSettings, let content = webPageVideoContent, !item.peerIsCopyProtected {
+                    items.append(.separator)
+                    items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Gallery_MenuSaveToGallery, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
+                        f(.default)
+                        self?.saveWebPageVideo(content)
+                    })))
+                }
             } else {
-                if let (message, maybeFile, _) = strongSelf.contentInfo(), let file = maybeFile, !message.isCopyProtected() && !item.peerIsCopyProtected && message.paidContent == nil {
+                if let (message, maybeFile, _) = strongSelf.contentInfo(), let file = maybeFile, !message.isCopyProtected() && !message.containsSecretMedia && !item.peerIsCopyProtected && message.paidContent == nil {
                     items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Gallery_MenuSaveToGallery, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.actionSheet.primaryTextColor) }, action: { c, _ in
                         guard let self else {
                             c?.dismiss(result: .default, completion: nil)
@@ -3868,7 +3915,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     })))
                 }
                 
-                if let (message, _, _) = strongSelf.contentInfo(), let image = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage, !message.isCopyProtected() && !item.peerIsCopyProtected && message.paidContent == nil {
+                if let (message, _, _) = strongSelf.contentInfo(), let image = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage, !message.isCopyProtected() && !message.containsSecretMedia && !item.peerIsCopyProtected && message.paidContent == nil {
                     let context = strongSelf.context
                     var videoReference: AnyMediaReference?
                     if let video = image.video {

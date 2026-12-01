@@ -134,6 +134,7 @@ public final class AppLockContextImpl: AppLockContext {
     
     private var lastActiveTimestamp: Double?
     private var lastActiveValue: Bool = false
+    private var lastInForegroundValue: Bool = true
     private var biometricAuthenticationState = AppLockBiometricAuthenticationState()
     private var suppressAutomaticBiometrics = false
     
@@ -193,8 +194,20 @@ public final class AppLockContextImpl: AppLockContext {
                     }
                 }
             } else {
+                if strongSelf.lastActiveValue, accessChallengeData.data.isLockable, passcodeSettings.autolockTimeout != nil, !isLocked(passcodeSettings: passcodeSettings, state: state) {
+                    strongSelf.updateApplicationActivityTimestamp()
+                }
                 strongSelf.lastActiveValue = false
             }
+            if strongSelf.lastInForegroundValue, !isApplicationInForeground, accessChallengeData.data.isLockable, passcodeSettings.autolockTimeout == 1, !state.isManuallyLocked {
+                PasscodeSession.setApplicationAvailable(false)
+                strongSelf.updateLockState { state in
+                    var state = state
+                    state.isManuallyLocked = true
+                    return state
+                }
+            }
+            strongSelf.lastInForegroundValue = isApplicationInForeground
 
             var shouldDisplayCoveringView = false
             var isCurrentlyLocked = false

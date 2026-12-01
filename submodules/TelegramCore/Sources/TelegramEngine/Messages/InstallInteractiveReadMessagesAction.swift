@@ -28,7 +28,7 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                 var hasUnseenReactions = false
                 var hasUnseenPollVotes = false
                 
-                if message.tags.contains(.unseenPersonalMessage) || message.tags.contains(.unseenReaction) || message.tags.contains(.unseenPollVote) {
+                do {
                     for attribute in message.attributes {
                         if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.consumed, !attribute.pending {
                             hasUnconsumedMention = true
@@ -47,7 +47,7 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                     }
                 }
                 
-                if hasUnconsumedMention && !hasUnconsumedContent {
+                if hasUnconsumedMention && !hasUnconsumedContent && !useGhostReadState {
                     consumeMessageIds.append(id)
                 }
                 if hasUnseenReactions || hasUnseenPollVotes {
@@ -75,7 +75,7 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                         }
                     }
                 }
-                var tags = currentMessage.tags
+                let tags = currentMessage.tags
                 var media = currentMessage.media
                 if readReactionOrPollVotesIds.contains(id) {
                     reactionsLoop: for j in 0 ..< attributes.count {
@@ -90,17 +90,15 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                             break pollVoteLoop
                         }
                     }
-                    tags.remove(.unseenReaction)
-                    tags.remove(.unseenPollVote)
                 }
                 return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: media))
             })
             
-            if consumeMessageIds.contains(id) && !useGhostReadState {
+            if consumeMessageIds.contains(id) {
                 transaction.setPendingMessageAction(type: .consumeUnseenPersonalMessage, id: id, action: ConsumePersonalMessageAction())
             }
-            if readReactionOrPollVotesIds.contains(id) && !useGhostReadState {
-                transaction.setPendingMessageAction(type: .readReactionOrPollVote, id: id, action: ReadReactionAction())
+            if readReactionOrPollVotesIds.contains(id) {
+                transaction.setPendingMessageAction(type: .readReactionOrPollVote, id: id, action: ReadReactionAction(ghostHeld: useGhostReadState))
             }
         }
         
@@ -227,7 +225,7 @@ private final class StoreOrUpdateMessageActionImpl: StoreOrUpdateMessageAction {
                 continue
             }
             
-            if message.tags.contains(.unseenReaction) {
+            do {
                 inner: for attribute in message.attributes {
                     if let attribute = attribute as? ReactionsMessageAttribute, attribute.hasUnseen {
                         readReactionIds[index.id] = attribute.recentPeers
@@ -235,7 +233,7 @@ private final class StoreOrUpdateMessageActionImpl: StoreOrUpdateMessageAction {
                     }
                 }
             }
-            if message.tags.contains(.unseenPollVote) {
+            if message.media.contains(where: { ($0 as? TelegramMediaPoll)?.results.hasUnseenVotes == true }) {
                 readPollVoteIds.insert(index.id)
             }
         }
@@ -256,9 +254,7 @@ private final class StoreOrUpdateMessageActionImpl: StoreOrUpdateMessageAction {
                         break pollVotesLoop
                     }
                 }
-                var tags = currentMessage.tags
-                tags.remove(.unseenReaction)
-                tags.remove(.unseenPollVote)
+                let tags = currentMessage.tags
                 return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: media))
             })
             transaction.setPendingMessageAction(type: .readReactionOrPollVote, id: id, action: ReadReactionAction())

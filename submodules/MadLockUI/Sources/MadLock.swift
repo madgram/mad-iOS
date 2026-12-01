@@ -16,6 +16,10 @@ public enum MadLock {
         return MadLockCredentialStore.load()?.kind
     }
 
+    public static var pinLength: Int? {
+        return MadLockCredentialStore.load()?.length
+    }
+
     public static var biometricsEnabled: Bool {
         return MadLockCredentialStore.load()?.biometrics ?? false
     }
@@ -78,6 +82,7 @@ public enum MadLock {
                 InterfaceTuningSettingsStore.shared.update { current in
                     var current = current
                     current.spendLockEnabled = false
+                    current.sectionLockEnabled = false
                     return current
                 }
             }
@@ -148,6 +153,87 @@ public enum MadLock {
             bypassOnce = nil
         })
         return true
+    }
+
+    public static var hasPanicCode: Bool {
+        return MadLockCredentialStore.loadPanic() != nil
+    }
+
+    public static func verifyPanic(_ code: String) -> Bool {
+        return MadLockCredentialStore.verifyPanic(code)
+    }
+
+    public static func removePanicCode() {
+        MadLockCredentialStore.storePanic(nil)
+    }
+
+    public static func presentPanicSetup(requiredDigits: Int?, strings: PresentationStrings, completion: @escaping (Bool) -> Void) {
+        let pack = strings.localFeatures.more.pack
+        let alert = UIAlertController(title: pack.panicCode, message: requiredDigits.flatMap { pack.panicDigits($0) }, preferredStyle: .alert)
+        for placeholder in [pack.panicEnter, pack.panicRepeat] {
+            alert.addTextField { field in
+                field.placeholder = placeholder
+                field.isSecureTextEntry = true
+                field.keyboardType = requiredDigits != nil ? .numberPad : .default
+                field.autocorrectionType = .no
+                field.autocapitalizationType = .none
+            }
+        }
+        alert.addAction(UIAlertAction(title: strings.Common_Cancel, style: .cancel, handler: { _ in
+            completion(false)
+        }))
+        alert.addAction(UIAlertAction(title: strings.Common_Done, style: .default, handler: { [weak alert] _ in
+            let first = alert?.textFields?.first?.text ?? ""
+            let second = alert?.textFields?.last?.text ?? ""
+            let showError: (String) -> Void = { text in
+                let error = UIAlertController(title: pack.panicCode, message: text, preferredStyle: .alert)
+                error.addAction(UIAlertAction(title: strings.Common_OK, style: .default, handler: { _ in
+                    completion(false)
+                }))
+                present(error)
+            }
+            if first.isEmpty || first != second {
+                showError(pack.panicMismatch)
+                return
+            }
+            if let requiredDigits, first.count != requiredDigits || !first.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                showError(pack.panicDigits(requiredDigits))
+                return
+            }
+            MadLockCredentialStore.storePanic(MadLockCredentialStore.makeCredential(kind: requiredDigits != nil ? .pin : .password, secret: first, biometrics: false))
+            completion(true)
+        }))
+        present(alert)
+    }
+
+    public static func isSectionLocked(_ section: MadSubToggle) -> Bool {
+        let settings = InterfaceTuningSettingsStore.shared.cached
+        return settings.on(settings.sectionLockEnabled, section) && !MadChatLockSession.shared.isSectionUnlocked(section.rawValue) && hasPassword
+    }
+
+    public static func requireSection(_ section: MadSubToggle, strings: PresentationStrings, completion: @escaping (Bool) -> Void) {
+        guard isSectionLocked(section) else {
+            completion(true)
+            return
+        }
+        requireUnlock(strings: strings, completion: { success in
+            if success {
+                MadChatLockSession.shared.markSectionUnlocked(section.rawValue)
+            }
+            completion(success)
+        })
+    }
+
+    public static var hidesDeletedMessages: Bool {
+        return isSectionLocked(.lockDeletedMessages) || MadStreamerGuard.shared.isHiding(.streamerDeleted)
+    }
+
+    public static func hidesDeletedMessagesSignal() -> Signal<Bool, NoError> {
+        return combineLatest(interfaceTuningSettingsSignal(), MadChatLockSession.shared.signal(), MadStreamerGuard.shared.signal())
+        |> map { _ -> Bool in
+            return hidesDeletedMessages
+        }
+        |> distinctUntilChanged
     }
 
     public static func unlockChat(peerId: Int64, strings: PresentationStrings, completion: @escaping (Bool) -> Void) {

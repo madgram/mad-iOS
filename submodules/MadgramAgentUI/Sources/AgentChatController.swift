@@ -1047,11 +1047,18 @@ final class AgentChatController: ViewController, UITableViewDataSource, UITableV
             self.openSettings()
             return
         }
-        self.textView.text = ""
-        self.pendingImage = nil
-        self.textViewDidChange(self.textView)
-        self.runner.send(text, images: images)
-        self.scrollToBottom(animated: true)
+        AgentConsentUI.request(context: self.context, present: { [weak self] controller in
+            self?.present(controller, in: .window(.root))
+        }, completion: { [weak self] granted in
+            guard let self, granted else {
+                return
+            }
+            self.textView.text = ""
+            self.pendingImage = nil
+            self.textViewDidChange(self.textView)
+            self.runner.send(text, images: images)
+            self.scrollToBottom(animated: true)
+        })
     }
 
     @objc private func attachPressed() {

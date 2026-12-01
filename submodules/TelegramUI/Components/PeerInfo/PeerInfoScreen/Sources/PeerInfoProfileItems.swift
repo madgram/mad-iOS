@@ -19,9 +19,17 @@ import PeerNameColorItem
 import BoostLevelIconComponent
 import MadProfileLinks
 import MadProfileLinksCore
+import PeerInfoData
 
 private let enabledPublicBioEntities: EnabledEntityTypes = [.allUrl, .mention, .hashtag]
 private let enabledPrivateBioEntities: EnabledEntityTypes = [.internalUrl, .mention, .hashtag]
+
+private func madPeerVerification(peerId: EnginePeer.Id) -> PeerVerification? {
+    guard let mark = PeerBadgeRegistryStore.shared.mark(peerId: peerId), let fileId = mark.emojiFileId else {
+        return nil
+    }
+    return PeerVerification(botId: peerId, iconFileId: fileId, description: mark.description, descriptionEntities: [])
+}
 
 private func peerVerificationDescriptionEntities(_ verification: PeerVerification) -> [MessageTextEntity] {
     var result = verification.descriptionEntities
@@ -43,10 +51,10 @@ private func peerVerificationDescriptionEntities(_ verification: PeerVerificatio
 
 enum InfoSection: Int, CaseIterable {
     case unofficial
+    case madActivity
     case technical
     case madAccounts
     case community
-    case groupLocation
     case calls
     case personalChannel
     case peerInfo
@@ -89,8 +97,8 @@ func infoItems(
     let noteContextAction: (ASDisplayNode, ContextGesture?, CGPoint?) -> Void = { node, gesture, _ in
         interaction.openNoteContextMenu(node, gesture)
     }
-    let bioLinkAction: (TextLinkItemActionType, TextLinkItem, ASDisplayNode, CGRect?, Promise<Bool>?) -> Void = { action, item, _, _, _ in
-        interaction.performBioLinkAction(action, item)
+    let bioLinkAction: (TextLinkItemActionType, TextLinkItem, ASDisplayNode, CGRect?, Promise<Bool>?) -> Void = { action, item, node, rect, _ in
+        interaction.performBioLinkAction(action, item, node, rect)
     }
     let workingHoursContextAction: (ASDisplayNode, ContextGesture?, CGPoint?) -> Void = { node, gesture, _ in
         interaction.openWorkingHoursContextMenu(node, gesture)
@@ -128,10 +136,13 @@ func infoItems(
         let ItemBotPermissionsEmojiStatus = 8001
         let ItemBotPermissionsLocation = 8002
         let ItemBotPermissionsBiometry = 8003
+        let ItemBotPermissionsCamera = 8004
+        let ItemBotPermissionsMicrophone = 8005
         let ItemBotSettings = 9000
         let ItemBotReport = 9001
         let ItemBotAddToChat = 9002
         let ItemBotAddToChatInfo = 9003
+        let ItemBotInviteUsers = 9005
         let ItemVerification = 9004
         let ItemAgentInfo = 9100
         let ItemAgentAddProvider = 9101
@@ -552,14 +563,36 @@ func infoItems(
                             |> deliverOnMainQueue).startStandalone()
                             
                             let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
-                                return WebAppPermissionsState(location: current?.location, emojiStatus: WebAppPermissionsState.EmojiStatus(isRequested: true))
+                                var state = current ?? .empty
+                                state.emojiStatus = WebAppPermissionsState.EmojiStatus(isRequested: true)
+                                return state
                             }.startStandalone()
                         }))
                     }
                     if data.webAppPermissions?.location?.isRequested == true || data.webAppPermissions?.location?.isAllowed == true {
                         items[.permissions]!.append(PeerInfoScreenSwitchItem(id: ItemBotPermissionsLocation, text: presentationData.strings.PeerInfo_Permissions_Geolocation, value: data.webAppPermissions?.location?.isAllowed ?? false, icon: PresentationResourcesSettings.location, isLocked: false, toggled: { value in
                             let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
-                                return WebAppPermissionsState(location: WebAppPermissionsState.Location(isRequested: true, isAllowed: value), emojiStatus: current?.emojiStatus)
+                                var state = current ?? .empty
+                                state.location = WebAppPermissionsState.Location(isRequested: true, isAllowed: value)
+                                return state
+                            }.startStandalone()
+                        }))
+                    }
+                    if let camera = data.webAppPermissions?.camera, camera.isRequested || camera.isAllowed {
+                        items[.permissions]!.append(PeerInfoScreenSwitchItem(id: ItemBotPermissionsCamera, text: presentationData.strings.PeerInfo_Permissions_Camera, value: camera.isAllowed, icon: PresentationResourcesSettings.camera, isLocked: false, toggled: { value in
+                            let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
+                                var state = current ?? .empty
+                                state.camera = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: value)
+                                return state
+                            }.startStandalone()
+                        }))
+                    }
+                    if let microphone = data.webAppPermissions?.microphone, microphone.isRequested || microphone.isAllowed {
+                        items[.permissions]!.append(PeerInfoScreenSwitchItem(id: ItemBotPermissionsMicrophone, text: presentationData.strings.PeerInfo_Permissions_Microphone, value: microphone.isAllowed, icon: PresentationResourcesSettings.microphone, isLocked: false, toggled: { value in
+                            let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
+                                var state = current ?? .empty
+                                state.microphone = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: value)
+                                return state
                             }.startStandalone()
                         }))
                     }
@@ -580,13 +613,27 @@ func infoItems(
                     }))
                 }
                 
+                if canInviteUsersToBot(user) {
+                    items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemBotInviteUsers, text: presentationData.strings.PeerInfo_InviteToBot, color: .accent, icon: UIImage(bundleImageName: "Contact List/AddMemberIcon"), action: {
+                        guard let controller = interaction.getController() else {
+                            return
+                        }
+                        context.sharedContext.openResolvedUrl(.botInvite(peerId: user.id), context: context, urlContext: .generic, navigationController: controller.navigationController as? NavigationController, forceExternal: false, forceUpdate: false, openPeer: { _, _ in
+                        }, sendFile: nil, sendSticker: nil, sendEmoji: nil, requestMessageActionUrlAuth: nil, joinVoiceChat: nil, present: { [weak controller] c, a in
+                            controller?.present(c, in: .window(.root), with: a)
+                        }, dismissInput: { [weak controller] in
+                            controller?.view.endEditing(true)
+                        }, contentContext: nil, progress: nil, completion: nil)
+                    }))
+                }
+                
                 if let botInfo = user.botInfo, !botInfo.flags.contains(.canEdit) {
                     items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemBotReport, text: presentationData.strings.ReportPeer_Report, action: {
                         interaction.openReport(.default)
                     }))
                 }
                                 
-                if let verification = (data.cachedData as? CachedUserData)?.verification {
+                if let verification = (data.cachedData as? CachedUserData)?.verification ?? madPeerVerification(peerId: user.id) {
                     let attributedPrefix = NSMutableAttributedString(string: "  ")
                     attributedPrefix.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: verification.iconFileId, file: nil), range: NSMakeRange(0, 1))
                     
@@ -610,12 +657,19 @@ func infoItems(
                 }
             }
         }
+        if isMyProfile, let verification = (data.cachedData as? CachedUserData)?.verification ?? madPeerVerification(peerId: user.id) {
+            let attributedPrefix = NSMutableAttributedString(string: "  ")
+            attributedPrefix.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: verification.iconFileId, file: nil), range: NSMakeRange(0, 1))
+            items[currentPeerInfoSection]!.append(PeerInfoScreenCommentItem(id: ItemVerification, text: verification.description, entities: peerVerificationDescriptionEntities(verification), attributedPrefix: attributedPrefix, useAccentLinkColor: false, linkAction: { action in
+                if case let .tap(url) = action, let navigationController = interaction.getController()?.navigationController as? NavigationController {
+                    context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: false, presentationData: presentationData, navigationController: navigationController, dismissInput: {})
+                }
+            }))
+        }
     } else if case let .channel(channel) = data.peer {
         let ItemUsername = 1
         let ItemUsernameInfo = 2
         let ItemAbout = 3
-        let ItemLocationHeader = 4
-        let ItemLocation = 5
         let ItemAdmins = 6
         let ItemMembers = 7
         let ItemMemberRequests = 8
@@ -669,21 +723,6 @@ func infoItems(
                 items[currentPeerInfoSection]!.append(PeerInfoScreenCommentItem(id: ItemUsernameInfo, text: presentationData.strings.PeerInfo_PrivateShareLinkInfo))
             }
         } else {
-            if let location = (data.cachedData as? CachedChannelData)?.peerGeoLocation {
-                items[.groupLocation]!.append(PeerInfoScreenHeaderItem(id: ItemLocationHeader, text: presentationData.strings.GroupInfo_Location.uppercased()))
-                
-                let imageSignal = chatMapSnapshotImage(engine: context.engine, resource: MapSnapshotMediaResource(latitude: location.latitude, longitude: location.longitude, width: 90, height: 90))
-                items[.groupLocation]!.append(PeerInfoScreenAddressItem(
-                    id: ItemLocation,
-                    label: "",
-                    text: location.address.replacingOccurrences(of: ", ", with: "\n"),
-                    imageSignal: imageSignal,
-                    action: {
-                        interaction.openLocation()
-                    }
-                ))
-            }
-            
             if let mainUsername = channel.addressName {
                 var additionalUsernames: String?
                 let usernames = channel.usernames.filter { $0.isActive && $0.username != mainUsername }
@@ -753,7 +792,7 @@ func infoItems(
                     }))
                 }
                 
-                if let verification = (data.cachedData as? CachedChannelData)?.verification {
+                if let verification = (data.cachedData as? CachedChannelData)?.verification ?? madPeerVerification(peerId: channel.id) {
                     let attributedPrefix = NSMutableAttributedString(string: "  ")
                     attributedPrefix.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: verification.iconFileId, file: nil), range: NSMakeRange(0, 1))
                     
@@ -1084,11 +1123,12 @@ func infoItems(
         technicalItemId += 1
     }
 
-    if let peer = data.peer, case let .user(user) = peer, user.botInfo == nil, peer.id != context.account.peerId, user.flags.contains(.mutualContact) {
+    if let peer = data.peer, case let .user(user) = peer, user.botInfo == nil, peer.id != context.account.peerId, data.isContact || user.flags.contains(.mutualContact) {
+        let madContactStrings = presentationData.strings.localFeatures.more
         items[.technical]!.append(PeerInfoScreenLabeledValueItem(
             id: technicalItemId,
-            label: "",
-            text: interfaceStrings.mutualContact,
+            label: madContactStrings.contactLabel,
+            text: user.flags.contains(.mutualContact) ? madContactStrings.contactMutual : madContactStrings.contactNotMutual,
             textColor: .primary,
             action: nil,
             requestLayout: { animated in
@@ -1099,9 +1139,28 @@ func infoItems(
     
     if let peer = data.peer, case .user = peer {
         let isOwn = peer.id == context.account.peerId
+        if let activity = MadLinksActivityCache.shared.activity(accountPeerId: context.account.peerId, peerId: peer.id) {
+            let open: (String?) -> (() -> Void)? = { url in
+                guard let url else {
+                    return nil
+                }
+                return {
+                    guard let controller = interaction.getController() else {
+                        return
+                    }
+                    MadLinksUI.openUrl(context: context, url: url, navigationController: controller.navigationController as? NavigationController)
+                }
+            }
+            if let game = activity.game {
+                items[.madActivity]!.append(PeerInfoScreenMadActivityItem(id: 92200, content: .game(game), action: open(game.url)))
+            }
+            if let music = activity.music {
+                items[.madActivity]!.append(PeerInfoScreenMadActivityItem(id: 92201, content: .music(music), action: open(music.url)))
+            }
+        }
         let madProfile = MadLinksCache.shared.profile(accountPeerId: context.account.peerId, peerId: peer.id)
         if let madProfile {
-            items[.madAccounts]!.append(contentsOf: madAccountsItems(profile: madProfile, isOwn: isOwn, context: context, presentationData: presentationData, interaction: interaction))
+            items[.madAccounts]!.append(contentsOf: madAccountsItems(profile: madProfile, peerId: peer.id, isOwn: isOwn, context: context, presentationData: presentationData, interaction: interaction))
         }
         if isOwn && items[.madAccounts]!.isEmpty {
             let strings = presentationData.strings.localFeatures.more.accounts
@@ -1139,7 +1198,7 @@ func infoItems(
     return result
 }
 
-private func madAccountsItems(profile: MadLinksProfile, isOwn: Bool, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction) -> [PeerInfoScreenItem] {
+private func madAccountsItems(profile: MadLinksProfile, peerId: EnginePeer.Id, isOwn: Bool, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction) -> [PeerInfoScreenItem] {
     let accounts = profile.accounts.filter { $0.visible }
     guard !accounts.isEmpty else {
         return []
@@ -1152,9 +1211,14 @@ private func madAccountsItems(profile: MadLinksProfile, isOwn: Bool, context: Ac
         MadLinksUI.openUrl(context: context, url: url, navigationController: controller.navigationController as? NavigationController)
     }
     var result: [PeerInfoScreenItem] = []
-    result.append(PeerInfoScreenHeaderItem(id: 92000, text: strings.title.uppercased(), actionTitle: isOwn ? strings.edit : nil, action: isOwn ? {
+    result.append(PeerInfoScreenHeaderItem(id: 92000, text: strings.title.uppercased(), actionTitle: isOwn ? strings.edit : strings.report, action: isOwn ? {
         interaction.getController()?.push(madAccountsController(context: context))
-    } : nil))
+    } : {
+        guard let controller = interaction.getController() else {
+            return
+        }
+        MadReportFlow.start(context: context, controller: controller, targetPeerId: peerId, accounts: accounts)
+    }))
     switch profile.design {
     case .row:
         result.append(PeerInfoScreenMadAccountsRowItem(id: 92001, accounts: accounts, action: openAccount))
@@ -1177,7 +1241,6 @@ private func madAccountsItems(profile: MadLinksProfile, isOwn: Bool, context: Ac
 func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, state: PeerInfoState, chatLocation: ChatLocation, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction) -> [(AnyHashable, [PeerInfoScreenItem])] {
     enum Section: Int, CaseIterable {
         case notifications
-        case groupLocation
         case peerPublicSettings
         case peerNote
         case peerDataSettings
@@ -1676,8 +1739,6 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                 let ItemMemberRequests = 109
                 let ItemRemovedUsers = 110
                 let ItemRecentActions = 111
-                let ItemLocationHeader = 112
-                let ItemLocation = 113
                 let ItemDeleteGroup = 115
                 let ItemReactions = 116
                 let ItemTopics = 117
@@ -1693,45 +1754,15 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                 let isPublic = channel.addressName != nil
                 
                 if let cachedData = data.cachedData as? CachedChannelData {
-                    if isCreator, let location = cachedData.peerGeoLocation {
-                        items[.groupLocation]!.append(PeerInfoScreenHeaderItem(id: ItemLocationHeader, text: presentationData.strings.GroupInfo_Location.uppercased()))
-                        
-                        let imageSignal = chatMapSnapshotImage(engine: context.engine, resource: MapSnapshotMediaResource(latitude: location.latitude, longitude: location.longitude, width: 90, height: 90))
-                        items[.groupLocation]!.append(PeerInfoScreenAddressItem(
-                            id: ItemLocation,
-                            label: "",
-                            text: location.address.replacingOccurrences(of: ", ", with: "\n"),
-                            imageSignal: imageSignal,
-                            action: {
-                                interaction.openLocation()
-                            }
-                        ))
-                    }
-                    
                     if isCreator || (channel.adminRights != nil && channel.hasPermission(.pinMessages)) {
-                        if cachedData.peerGeoLocation != nil {
-                            if isCreator {
-                                let linkText: String
-                                if let username = channel.addressName {
-                                    linkText = "@\(username)"
-                                } else {
-                                    linkText = presentationData.strings.GroupInfo_PublicLinkAdd
-                                }
-                                items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(linkText), text: presentationData.strings.GroupInfo_PublicLink, icon: PresentationResourcesSettings.links, action: {
-                                    interaction.editingOpenPublicLinkSetup()
-                                }))
-                            }
-                        } else {
-                            if cachedData.flags.contains(.canChangeUsername) {
-                                
-                                items[.peerPublicSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(isPublic ? presentationData.strings.Group_Setup_TypePublic : presentationData.strings.Group_Setup_TypePrivate), text: presentationData.strings.GroupInfo_GroupType, icon: PresentationResourcesSettings.groupType, action: {
-                                    interaction.editingOpenPublicLinkSetup()
-                                }))
-                            }
+                        if cachedData.flags.contains(.canChangeUsername) {
+                            items[.peerPublicSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(isPublic ? presentationData.strings.Group_Setup_TypePublic : presentationData.strings.Group_Setup_TypePrivate), text: presentationData.strings.GroupInfo_GroupType, icon: PresentationResourcesSettings.groupType, action: {
+                                interaction.editingOpenPublicLinkSetup()
+                            }))
                         }
                     }
                     
-                    if (isCreator && (channel.addressName?.isEmpty ?? true) && cachedData.peerGeoLocation == nil) || (!isCreator && channel.adminRights?.rights.contains(.canInviteUsers) == true) {
+                    if (isCreator && (channel.addressName?.isEmpty ?? true)) || (!isCreator && channel.adminRights?.rights.contains(.canInviteUsers) == true) {
                         let invitesText: String
                         if let count = data.invitations?.count, count > 0 {
                             invitesText = "\(count)"
@@ -1744,7 +1775,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                         }))
                     }
                             
-                    if (isCreator || (channel.adminRights != nil && channel.hasPermission(.pinMessages))) && cachedData.peerGeoLocation == nil {
+                    if isCreator || (channel.adminRights != nil && channel.hasPermission(.pinMessages)) {
                         if let linkedDiscussionPeer = data.linkedDiscussionPeer {
                             let peerTitle: String
                             if let addressName = linkedDiscussionPeer.addressName, !addressName.isEmpty {
@@ -1824,7 +1855,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                         }))
                     }
 
-                    if (isCreator || (channel.adminRights != nil && channel.hasPermission(.banMembers))) && cachedData.peerGeoLocation == nil, !isPublic, case .known(nil) = cachedData.linkedDiscussionPeerId, !channel.isForumOrMonoForum {
+                    if isCreator || (channel.adminRights != nil && channel.hasPermission(.banMembers)), !isPublic, case .known(nil) = cachedData.linkedDiscussionPeerId, !channel.isForumOrMonoForum {
                         items[.peerPublicSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemPreHistory, label: .text(cachedData.flags.contains(.preHistoryEnabled) ? presentationData.strings.GroupInfo_GroupHistoryVisible : presentationData.strings.GroupInfo_GroupHistoryHidden), text: presentationData.strings.GroupInfo_GroupHistoryShort, icon: PresentationResourcesSettings.chatHistory, action: {
                             interaction.editingOpenPreHistorySetup()
                         }))

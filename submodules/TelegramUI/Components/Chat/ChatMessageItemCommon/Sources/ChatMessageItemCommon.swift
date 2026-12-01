@@ -3,6 +3,8 @@ import UIKit
 import Display
 import TelegramCore
 import Emoji
+import TelegramUIPreferences
+import MadgramText
 
 public struct ChatMessageItemWidthFill {
     public var compactInset: CGFloat
@@ -212,6 +214,9 @@ public func transcribedText(message: EngineMessage) -> TranscribedText? {
     for attribute in message.attributes {
         if let attribute = attribute as? AudioTranscriptionMessageAttribute {
             if !attribute.text.isEmpty {
+                if InterfaceTuningSettingsStore.shared.cached.cleanTranscriptionFillers {
+                    return .success(text: MadFillerCleaner.clean(attribute.text), isPending: attribute.isPending)
+                }
                 return .success(text: attribute.text, isPending: attribute.isPending)
             } else {
                 if attribute.isPending {

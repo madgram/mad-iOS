@@ -216,10 +216,12 @@ public func collectRawStorageUsageReport(containerPath: String) -> String {
 func _internal_collectStorageUsageStats(account: Account) -> Signal<AllStorageUsageStats, NoError> {
     let additionalStats = account.postbox.mediaBox.cacheStorageBox.totalSize() |> take(1)
     
-    return combineLatest(
+    return account.postbox.mediaBox.revalidateStorageSizes(lowImpact: false)
+    |> map { _ -> (Int64, StorageBox.AllStats) in }
+    |> then(combineLatest(
         additionalStats,
         account.postbox.mediaBox.storageBox.getAllStats()
-    )
+    ))
     |> deliverOnMainQueue
     |> mapToSignal { additionalStats, allStats -> Signal<AllStorageUsageStats, NoError> in
         return account.postbox.transaction { transaction -> AllStorageUsageStats in

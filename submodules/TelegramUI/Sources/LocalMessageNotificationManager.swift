@@ -9,6 +9,7 @@ import TelegramStringFormatting
 import AccountContext
 import PlatformRestrictionMatching
 import MadgramText
+import MadLockUI
 
 /// A fallback for sideloaded builds: it can notify only while iOS lets the process run.
 /// It never requests background audio or changes the normal APNs registration.
@@ -25,6 +26,8 @@ final class LocalMessageNotificationManager {
     private var foregroundSince: Int32?
     private var session: UInt64 = 0
     private var requestIdentifiers = Set<String>()
+    private var trackedPeerIds = Set<EnginePeer.Id>()
+    private let readStateDisposable = MetaDisposable()
 
     init(context: AccountContext) {
         self.context = context
@@ -63,10 +66,20 @@ final class LocalMessageNotificationManager {
             self.isLocked = locked
             self.cancelPending()
         }))
+        let accountId = context.account.id.int64
+        self.center.getDeliveredNotifications { [weak self] notifications in
+            let peerIds = notifications.compactMap { notification -> EnginePeer.Id? in
+                return LocalMessageNotificationManager.localNotificationTarget(notification.request.content.userInfo, accountId: accountId)?.peerId
+            }
+            Queue.mainQueue().async {
+                self?.track(peerIds: peerIds)
+            }
+        }
     }
 
     deinit {
         self.disposables.dispose()
+        self.readStateDisposable.dispose()
         self.center.removePendingNotificationRequests(withIdentifiers: Array(self.requestIdentifiers))
     }
 
@@ -115,15 +128,19 @@ final class LocalMessageNotificationManager {
             let _ = (Signal<Void, NoError>.single(Void())
             |> delay(LocalMessageNotificationManager.readCheckDelay, queue: .mainQueue())
             |> mapToSignal { _ in
-                return engine.messages.localNotificationMessage(id: messageId)
+                return combineLatest(engine.messages.localNotificationMessage(id: messageId), engine.data.get(TelegramEngine.EngineData.Item.Messages.ChatListGroup(id: messageId.peerId)))
             }
-            |> deliverOnMainQueue).start(next: { [weak self] result in
+            |> deliverOnMainQueue).start(next: { [weak self] result, group in
                 guard let self, self.canNotify, self.session == session, self.deliveryState.isPending(key, token: token) else { return }
                 guard result.notify, let message = result.message, self.isVisible(message) else {
                     self.deliveryState.complete(key, token: token, delivered: false, now: ProcessInfo.processInfo.systemUptime)
                     return
                 }
-                let content = self.content(message: message, sound: result.sound, displayContents: result.displayContents, threadData: result.threadData)
+                var isArchived = false
+                if case .archive? = group {
+                    isArchived = true
+                }
+                let content = self.content(message: message, sound: result.sound, displayContents: result.displayContents, threadData: result.threadData, isArchived: isArchived)
                 // Let a normal push win if it has already arrived; the delay also lets a
                 // quick return to the app cancel the local banner before it is delivered.
                 self.center.getDeliveredNotifications { [weak self] notifications in
@@ -147,6 +164,9 @@ final class LocalMessageNotificationManager {
                                     return
                                 }
                                 self.deliveryState.complete(key, token: token, delivered: error == nil, now: ProcessInfo.processInfo.systemUptime)
+                                if error == nil {
+                                    self.track(peerIds: [message.id.peerId])
+                                }
                                 if error != nil {
                                     self.requestIdentifiers.remove(identifier)
                                     Logger.shared.log("LocalNotifications", "Could not schedule notification")
@@ -166,6 +186,7 @@ final class LocalMessageNotificationManager {
             authorIds.append(author.id.toInt64())
         }
         guard !filter.visibleNotificationMessages([message], authorIds: { _ in authorIds }).isEmpty else { return false }
+        if let author = message.author, MadStores.isMutedSender(author.id.toInt64(), in: message.id.peerId.toInt64()) { return false }
         let madRulesSource = ChatContentFilterSettingsStore.shared.current.hiddenRulesSource
         if !madRulesSource.isEmpty, InterfaceTuningSettingsStore.shared.cached.sub(.hiddenRulesNotifications), message.flags.contains(.Incoming), MadHideRuleSet.cached(madRulesSource).matches(message.text) { return false }
         if message.forwardInfo?.flags.contains(.isImported) == true { return false }
@@ -182,7 +203,7 @@ final class LocalMessageNotificationManager {
         return true
     }
 
-    private func content(message: EngineMessage, sound: PeerMessageSound, displayContents: Bool, threadData: EngineMessageHistoryThreadData?) -> UNMutableNotificationContent {
+    private func content(message: EngineMessage, sound: PeerMessageSound, displayContents: Bool, threadData: EngineMessageHistoryThreadData?, isArchived: Bool) -> UNMutableNotificationContent {
         let data = self.context.sharedContext.currentPresentationData.with { $0 }
         let content = UNMutableNotificationContent()
         content.title = (Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String) ?? "Telegram"
@@ -192,6 +213,7 @@ final class LocalMessageNotificationManager {
             "peerId": message.id.peerId.toInt64(),
             "messageId.namespace": message.id.namespace,
             "messageId.id": message.id.id,
+            "timestamp": message.timestamp,
             "localNotification": true
         ]
         if threadData != nil, let threadId = message.threadId {
@@ -200,23 +222,28 @@ final class LocalMessageNotificationManager {
         content.userInfo = userInfo
         content.threadIdentifier = "local_\(self.context.account.id.int64)_\(message.id.peerId.toInt64())_\(message.threadId ?? 0)"
         content.categoryIdentifier = "unknown"
-        if !self.isLocked && self.settings.displayNameOnLockscreen {
-            if let peer = message.peers[message.id.peerId] {
-                content.title = EnginePeer(peer).displayTitle(strings: data.strings, displayOrder: data.nameDisplayOrder)
-            }
+        let isLockedSection = (isArchived && MadLock.isSectionLocked(.lockArchive)) || (message.id.peerId.namespace == Namespaces.Peer.SecretChat && MadLock.isSectionLocked(.lockSecretChats))
+        let isLockedChat = MadChatLockSession.shared.isLockedChat(peerId: message.id.peerId.toInt64()) || isLockedSection
+        let showNames = !self.isLocked && self.settings.displayNameOnLockscreen && !isLockedChat
+        if showNames, let peer = message.peers[message.id.peerId] {
+            content.title = EnginePeer(peer).displayTitle(strings: data.strings, displayOrder: data.nameDisplayOrder)
+        }
+        if isLockedChat {
+            content.body = data.strings.localFeatures.more.lockedChatPreview
+        } else if message.id.peerId.namespace != Namespaces.Peer.SecretChat {
             let hasSpoiler = message.attributes.contains { attribute in
                 return (attribute as? TextEntitiesMessageAttribute)?.entities.contains(where: { entity in
                     if case .Spoiler = entity.type { return true }
                     return false
                 }) ?? false
             }
-            if MadChatLockSession.shared.isLockedChat(peerId: message.id.peerId.toInt64()) {
-                content.body = data.strings.localFeatures.more.lockedChatPreview
-            } else if displayContents && !hasSpoiler && !message.containsSecretMedia {
+            if showNames && displayContents && !hasSpoiler && !message.containsSecretMedia {
                 content.body = String(descriptionStringForMessage(contentSettings: self.context.currentContentSettings.with { $0 }, message: message, strings: data.strings, nameDisplayOrder: data.nameDisplayOrder, dateTimeFormat: data.dateTimeFormat, accountPeerId: self.context.account.peerId).0.string.prefix(160))
-                if let author = message.author, author.id != message.id.peerId {
-                    content.body = author.displayTitle(strings: data.strings, displayOrder: data.nameDisplayOrder) + ": " + content.body
-                }
+            } else {
+                content.body = self.kindText(message: message, data: data)
+            }
+            if showNames, let author = message.author, author.id != message.id.peerId {
+                content.body = author.displayTitle(strings: data.strings, displayOrder: data.nameDisplayOrder) + ": " + content.body
             }
         }
         switch sound {
@@ -226,6 +253,116 @@ final class LocalMessageNotificationManager {
             content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "0.m4a"))
         }
         return content
+    }
+
+    private func kindText(message: EngineMessage, data: PresentationData) -> String {
+        let pack = data.strings.localFeatures.more.pack
+        let kind = messageContentKind(contentSettings: self.context.currentContentSettings.with { $0 }, message: message, strings: data.strings, nameDisplayOrder: data.nameDisplayOrder, dateTimeFormat: data.dateTimeFormat, accountPeerId: self.context.account.peerId)
+        switch kind {
+        case .text, .restricted:
+            return pack.notifyText
+        case .poll:
+            return pack.notifyPoll
+        case .todo:
+            return pack.notifyTodo
+        case .game:
+            return pack.notifyGame
+        case .invoice:
+            return pack.notifyInvoice
+        case .sticker:
+            return data.strings.Message_Sticker
+        case .file:
+            return data.strings.Message_File
+        default:
+            return stringForMediaKind(kind, strings: data.strings).0.string
+        }
+    }
+
+    private struct LocalNotificationTarget {
+        let peerId: EnginePeer.Id
+        let index: EngineMessage.Index?
+    }
+
+    private static func localNotificationTarget(_ payload: [AnyHashable: Any], accountId: Int64) -> LocalNotificationTarget? {
+        guard (payload["localNotification"] as? NSNumber)?.boolValue == true else {
+            return nil
+        }
+        guard let payloadAccountId = (payload["accountId"] as? NSNumber)?.int64Value, payloadAccountId == accountId else {
+            return nil
+        }
+        guard let peerIdValue = (payload["peerId"] as? NSNumber)?.int64Value else {
+            return nil
+        }
+        let peerId = EnginePeer.Id(peerIdValue)
+        var index: EngineMessage.Index?
+        if let namespace = (payload["messageId.namespace"] as? NSNumber)?.int32Value, let id = (payload["messageId.id"] as? NSNumber)?.int32Value, let timestamp = (payload["timestamp"] as? NSNumber)?.int32Value {
+            index = EngineMessage.Index(id: EngineMessage.Id(peerId: peerId, namespace: namespace, id: id), timestamp: timestamp)
+        }
+        return LocalNotificationTarget(peerId: peerId, index: index)
+    }
+
+    private func track(peerIds: [EnginePeer.Id]) {
+        let previousCount = self.trackedPeerIds.count
+        self.trackedPeerIds.formUnion(peerIds)
+        if self.trackedPeerIds.count != previousCount {
+            self.updateReadStateSubscription()
+        }
+    }
+
+    private func updateReadStateSubscription() {
+        let peerIds = Array(self.trackedPeerIds)
+        if peerIds.isEmpty {
+            self.readStateDisposable.set(nil)
+            return
+        }
+        self.readStateDisposable.set((self.context.engine.data.subscribe(EngineDataMap(peerIds.map(TelegramEngine.EngineData.Item.Messages.PeerReadCounters.init(id:))))
+        |> deliverOnMainQueue).start(next: { [weak self] counters in
+            self?.removeReadNotifications(counters: counters)
+        }))
+    }
+
+    private func removeReadNotifications(counters: [EnginePeer.Id: EnginePeerReadCounters]) {
+        let accountId = self.context.account.id.int64
+        let isRead: (LocalNotificationTarget) -> Bool = { target in
+            guard let readCounters = counters[target.peerId] else {
+                return false
+            }
+            if !readCounters.isUnread {
+                return true
+            }
+            if let index = target.index {
+                return readCounters.isIncomingMessageIndexRead(index)
+            }
+            return false
+        }
+        let center = self.center
+        center.getDeliveredNotifications { notifications in
+            let identifiers = notifications.compactMap { notification -> String? in
+                guard let target = LocalMessageNotificationManager.localNotificationTarget(notification.request.content.userInfo, accountId: accountId), isRead(target) else {
+                    return nil
+                }
+                return notification.request.identifier
+            }
+            if !identifiers.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: identifiers)
+            }
+        }
+        center.getPendingNotificationRequests { requests in
+            let identifiers = requests.compactMap { request -> String? in
+                guard let target = LocalMessageNotificationManager.localNotificationTarget(request.content.userInfo, accountId: accountId), isRead(target) else {
+                    return nil
+                }
+                return request.identifier
+            }
+            if !identifiers.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: identifiers)
+            }
+        }
+        let fullyRead = counters.filter { !$0.value.isUnread }.map(\.key)
+        if !fullyRead.isEmpty {
+            self.trackedPeerIds.subtract(fullyRead)
+            self.updateReadStateSubscription()
+        }
     }
 
     private func matches(_ payload: [AnyHashable: Any], message: EngineMessage) -> Bool {

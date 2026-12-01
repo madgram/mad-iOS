@@ -115,6 +115,8 @@ private enum NotificationsAndSoundsSection: Int32 {
     case badge
     case joinedNotifications
     case reset
+    case madExtra
+    case madQuiet
 }
 
 public enum NotificationsAndSoundsEntryTag: ItemListItemTag {
@@ -173,6 +175,12 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
     
     case reset(PresentationTheme, String)
     case resetNotice(PresentationTheme, String)
+
+    case madHeader(Int32, Int32, String)
+    case madToggle(Int32, Int32, String, Bool, WritableKeyPath<InterfaceTuningSettings, Bool>)
+    case madSub(Int32, Int32, String, Bool, MadSubToggle)
+    case madMutedPeople(Int32, Int32, String, String)
+    case madInfo(Int32, Int32, String)
     
     var section: ItemListSectionId {
         switch self {
@@ -194,6 +202,17 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                 return NotificationsAndSoundsSection.joinedNotifications.rawValue
             case .reset, .resetNotice:
                 return NotificationsAndSoundsSection.reset.rawValue
+            case let .madHeader(_, section, _), let .madToggle(_, section, _, _, _), let .madSub(_, section, _, _, _), let .madMutedPeople(_, section, _, _), let .madInfo(_, section, _):
+                return section
+        }
+    }
+
+    var sortKey: Int32 {
+        switch self {
+            case let .madHeader(id, _, _), let .madToggle(id, _, _, _, _), let .madSub(id, _, _, _, _), let .madMutedPeople(id, _, _, _), let .madInfo(id, _, _):
+                return 13000 + id
+            default:
+                return self.stableId * 1000
         }
     }
     
@@ -255,6 +274,8 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                 return 26
             case .resetNotice:
                 return 27
+            case let .madHeader(id, _, _), let .madToggle(id, _, _, _, _), let .madSub(id, _, _, _, _), let .madMutedPeople(id, _, _, _), let .madInfo(id, _, _):
+                return 10000 + id
         }
     }
     
@@ -450,11 +471,41 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .madHeader(lhsId, lhsSection, lhsText):
+                if case let .madHeader(rhsId, rhsSection, rhsText) = rhs, lhsId == rhsId, lhsSection == rhsSection, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
+            case let .madToggle(lhsId, lhsSection, lhsTitle, lhsValue, lhsKeyPath):
+                if case let .madToggle(rhsId, rhsSection, rhsTitle, rhsValue, rhsKeyPath) = rhs, lhsId == rhsId, lhsSection == rhsSection, lhsTitle == rhsTitle, lhsValue == rhsValue, lhsKeyPath == rhsKeyPath {
+                    return true
+                } else {
+                    return false
+                }
+            case let .madSub(lhsId, lhsSection, lhsTitle, lhsValue, lhsToggle):
+                if case let .madSub(rhsId, rhsSection, rhsTitle, rhsValue, rhsToggle) = rhs, lhsId == rhsId, lhsSection == rhsSection, lhsTitle == rhsTitle, lhsValue == rhsValue, lhsToggle == rhsToggle {
+                    return true
+                } else {
+                    return false
+                }
+            case let .madMutedPeople(lhsId, lhsSection, lhsTitle, lhsLabel):
+                if case let .madMutedPeople(rhsId, rhsSection, rhsTitle, rhsLabel) = rhs, lhsId == rhsId, lhsSection == rhsSection, lhsTitle == rhsTitle, lhsLabel == rhsLabel {
+                    return true
+                } else {
+                    return false
+                }
+            case let .madInfo(lhsId, lhsSection, lhsText):
+                if case let .madInfo(rhsId, rhsSection, rhsText) = rhs, lhsId == rhsId, lhsSection == rhsSection, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
         }
     }
     
     static func <(lhs: NotificationsAndSoundsEntry, rhs: NotificationsAndSoundsEntry) -> Bool {
-        return lhs.stableId < rhs.stableId
+        return lhs.sortKey < rhs.sortKey
     }
     
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
@@ -470,6 +521,30 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                     }
                 })
             case let .localNotificationsInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .madHeader(_, _, text):
+                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            case let .madToggle(_, _, title, value, keyPath):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, maximumNumberOfLines: 2, sectionId: self.section, style: .blocks, updated: { value in
+                    InterfaceTuningSettingsStore.shared.update { current in
+                        var current = current
+                        current[keyPath: keyPath] = value
+                        return current
+                    }
+                })
+            case let .madSub(_, _, title, value, toggle):
+                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: title, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                    InterfaceTuningSettingsStore.shared.update { current in
+                        var current = current
+                        current.subToggles[toggle.rawValue] = !value
+                        return current
+                    }
+                })
+            case let .madMutedPeople(_, _, title, label):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                    arguments.pushController(messageFilterSettingsController(context: arguments.context))
+                })
+            case let .madInfo(_, _, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .accountsHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
@@ -567,7 +642,27 @@ private func filteredGlobalSound(_ sound: PeerMessageSound) -> PeerMessageSound 
     }
 }
 
-private func notificationsAndSoundsEntries(authorizationStatus: AccessType, warningSuppressed: Bool, globalSettings: GlobalNotificationSettingsSet, inAppSettings: InAppNotificationSettings, exceptions: (users: NotificationExceptionMode, groups: NotificationExceptionMode, channels: NotificationExceptionMode, stories: NotificationExceptionMode), presentationData: PresentationData, hasMoreThanOneAccount: Bool) -> [NotificationsAndSoundsEntry] {
+private func madNotificationEntries(presentationData: PresentationData, settings: InterfaceTuningSettings, mutedCount: Int) -> [NotificationsAndSoundsEntry] {
+    let pack = presentationData.strings.localFeatures.more.pack
+    var entries: [NotificationsAndSoundsEntry] = []
+    let quiet = NotificationsAndSoundsSection.madQuiet.rawValue
+    let extra = NotificationsAndSoundsSection.madExtra.rawValue
+    entries.append(.madHeader(50, extra, pack.moreNotificationsSection.uppercased()))
+    entries.append(.madToggle(51, extra, pack.notifyDeletedEdited, settings.notifyDeletedEdited, \.notifyDeletedEdited))
+    if settings.notifyDeletedEdited {
+        entries.append(.madSub(52, extra, pack.notifyDeletions, settings.sub(.notifyDeletions), .notifyDeletions))
+        entries.append(.madSub(53, extra, pack.notifyEdits, settings.sub(.notifyEdits), .notifyEdits))
+    }
+    entries.append(.madToggle(54, extra, pack.notifyKicked, settings.notifyKicked, \.notifyKicked))
+    entries.append(.madInfo(55, extra, pack.moreNotificationsInfo))
+    entries.append(.madHeader(100, quiet, pack.quietSection.uppercased()))
+    entries.append(.madToggle(101, quiet, pack.pinsFromMutedChats, settings.pinsFromMutedChats, \.pinsFromMutedChats))
+    entries.append(.madMutedPeople(102, quiet, pack.mutedSenders, mutedCount == 0 ? "" : "\(mutedCount)"))
+    entries.append(.madInfo(103, quiet, pack.pinsFromMutedChatsInfo + " " + pack.quietInfo))
+    return entries
+}
+
+private func notificationsAndSoundsEntries(authorizationStatus: AccessType, warningSuppressed: Bool, globalSettings: GlobalNotificationSettingsSet, inAppSettings: InAppNotificationSettings, exceptions: (users: NotificationExceptionMode, groups: NotificationExceptionMode, channels: NotificationExceptionMode, stories: NotificationExceptionMode), presentationData: PresentationData, hasMoreThanOneAccount: Bool, madSettings: InterfaceTuningSettings, mutedCount: Int) -> [NotificationsAndSoundsEntry] {
     var entries: [NotificationsAndSoundsEntry] = []
     
     if hasMoreThanOneAccount {
@@ -644,7 +739,8 @@ private func notificationsAndSoundsEntries(authorizationStatus: AccessType, warn
     let localNotifications = presentationData.strings.localFeatures.localNotifications
     entries.append(.localNotificationsHeader(presentationData.theme, localNotifications.title.uppercased()))
     entries.append(.localNotifications(presentationData.theme, localNotifications.title, inAppSettings.useLocalNotifications))
-    entries.append(.localNotificationsInfo(presentationData.theme, localNotifications.info))
+    entries.append(.localNotificationsInfo(presentationData.theme, localNotifications.info + " " + presentationData.strings.localFeatures.more.pack.notificationsPrivacyInfo))
+    entries.append(contentsOf: madNotificationEntries(presentationData: presentationData, settings: madSettings, mutedCount: mutedCount))
 
     entries.append(.inAppHeader(presentationData.theme, presentationData.strings.Notifications_InAppNotifications.uppercased()))
     entries.append(.inAppSounds(presentationData.theme, presentationData.strings.Notifications_InAppNotificationsSounds, inAppSettings.playSounds))
@@ -901,8 +997,8 @@ public func notificationsAndSoundsController(context: AccountContext, exceptions
     }
     |> distinctUntilChanged
     
-    let signal = combineLatest(context.sharedContext.presentationData, sharedData, preferences, notificationExceptions.get(), DeviceAccess.authorizationStatus(applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground, subject: .notifications), notificationsWarningSuppressed.get(), hasMoreThanOneAccount)
-        |> map { presentationData, sharedData, view, exceptions, authorizationStatus, warningSuppressed, hasMoreThanOneAccount -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let signal = combineLatest(context.sharedContext.presentationData, sharedData, preferences, notificationExceptions.get(), DeviceAccess.authorizationStatus(applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground, subject: .notifications), notificationsWarningSuppressed.get(), hasMoreThanOneAccount, combineLatest(interfaceTuningSettingsSignal(), MadStores.mutedSenders.signal()))
+        |> map { presentationData, sharedData, view, exceptions, authorizationStatus, warningSuppressed, hasMoreThanOneAccount, madState -> (ItemListControllerState, (ItemListNodeState, Any)) in
             
             let viewSettings: GlobalNotificationSettingsSet
             if let settings = view?.get(GlobalNotificationSettings.self) {
@@ -918,7 +1014,7 @@ public func notificationsAndSoundsController(context: AccountContext, exceptions
                 inAppSettings = InAppNotificationSettings.defaultSettings
             }
             
-            let entries = notificationsAndSoundsEntries(authorizationStatus: authorizationStatus, warningSuppressed: warningSuppressed, globalSettings: viewSettings, inAppSettings: inAppSettings, exceptions: exceptions, presentationData: presentationData, hasMoreThanOneAccount: hasMoreThanOneAccount)
+            let entries = notificationsAndSoundsEntries(authorizationStatus: authorizationStatus, warningSuppressed: warningSuppressed, globalSettings: viewSettings, inAppSettings: inAppSettings, exceptions: exceptions, presentationData: presentationData, hasMoreThanOneAccount: hasMoreThanOneAccount, madSettings: madState.0, mutedCount: madState.1.count)
             
             var index = 0
             var scrollToItem: ListViewScrollToItem?

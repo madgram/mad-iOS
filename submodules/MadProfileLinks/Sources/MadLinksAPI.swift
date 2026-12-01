@@ -22,6 +22,15 @@ public final class MadLinksAPI {
         return profile.publicProfile
     }
 
+    public func activity(peerId: EnginePeer.Id) async throws -> MadLinksActivity {
+        let userId = peerId.id._internalGetInt64Value()
+        let data = try await self.session.request(method: "GET", path: "/api/v1/activity/\(userId)", interactive: false)
+        guard let activity = MadLinksParsing.activity(from: data) else {
+            throw MadLinksError.invalidResponse
+        }
+        return activity
+    }
+
     public func myAccounts() async throws -> MadLinksProfile {
         let data = try await self.session.request(method: "GET", path: "/api/v1/me/accounts", interactive: true)
         guard let profile = MadLinksParsing.profile(from: data) else {
@@ -31,8 +40,11 @@ public final class MadLinksAPI {
         return profile
     }
 
-    public func updateAccount(id: String, visible: Bool? = nil, position: Int? = nil, label: MadLinksAccountLabel? = nil, icon: String? = nil) async throws {
+    public func updateAccount(id: String, visible: Bool? = nil, position: Int? = nil, label: MadLinksAccountLabel? = nil, icon: String? = nil, activity: Bool? = nil) async throws {
         var body: [String: Any] = [:]
+        if let activity {
+            body["activity"] = activity
+        }
         if let icon {
             body["icon"] = icon
         }
@@ -74,6 +86,24 @@ public final class MadLinksAPI {
 
     public func deleteAccount(id: String) async throws {
         _ = try await self.session.request(method: "DELETE", path: "/api/v1/me/accounts/\(self.encode(id))", interactive: true)
+    }
+
+    public func deleteAllData() async throws {
+        _ = try await self.session.request(method: "DELETE", path: "/api/v1/me", interactive: true)
+        await self.session.forget()
+        let peerId = self.context.account.peerId
+        await MainActor.run {
+            MadLinksClientIds.removeAll()
+            MadLinksCache.shared.store(accountPeerId: peerId, peerId: peerId, profile: nil)
+        }
+    }
+
+    public func report(targetPeerId: EnginePeer.Id, accountId: String?, reason: String) async throws {
+        var body: [String: Any] = ["targetUserId": targetPeerId.id._internalGetInt64Value(), "reason": reason]
+        if let accountId {
+            body["accountId"] = accountId
+        }
+        _ = try await self.session.request(method: "POST", path: "/api/v1/reports", body: body, interactive: true)
     }
 
     public func setDesign(_ design: MadLinksDesign) async throws {
@@ -227,5 +257,130 @@ public final class MadLinksCache {
             }
         }
         |> distinctUntilChanged
+    }
+}
+
+public final class MadLinksActivityCache {
+    public static let shared = MadLinksActivityCache()
+    public static let didChangeNotification = Notification.Name("MadLinksActivityCache.didChange")
+
+    private struct Key: Hashable {
+        let account: Int64
+        let peer: Int64
+    }
+
+    private struct Entry {
+        let activity: MadLinksActivity
+        let timestamp: Double
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: Entry] = [:]
+    private var loading = Set<Key>()
+    private let tickInterval: Double = MadLinksActivity.minimumInterval
+
+    public func activity(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> MadLinksActivity? {
+        guard let profile = MadLinksCache.shared.profile(accountPeerId: accountPeerId, peerId: peerId), profile.hasActivity else {
+            return nil
+        }
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        guard let activity = self.entries[Key(account: accountPeerId.toInt64(), peer: peerId.toInt64())]?.activity, !activity.isEmpty else {
+            return nil
+        }
+        return activity
+    }
+
+    public func invalidate(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) {
+        let key = Key(account: accountPeerId.toInt64(), peer: peerId.toInt64())
+        self.lock.lock()
+        let removed = self.entries.removeValue(forKey: key)
+        self.lock.unlock()
+        if removed != nil {
+            self.notify(key)
+        }
+    }
+
+    private func notify(_ key: Key) {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: MadLinksActivityCache.didChangeNotification, object: nil, userInfo: ["account": key.account, "peer": key.peer])
+        }
+    }
+
+    private func needsLoad(_ key: Key) -> Bool {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        if self.loading.contains(key) {
+            return false
+        }
+        if let entry = self.entries[key], CFAbsoluteTimeGetCurrent() - entry.timestamp < entry.activity.interval - 0.5 {
+            return false
+        }
+        self.loading.insert(key)
+        return true
+    }
+
+    public func load(context: AccountContext, peerId: EnginePeer.Id) {
+        let accountPeerId = context.account.peerId
+        guard MadLinksCache.shared.profile(accountPeerId: accountPeerId, peerId: peerId)?.hasActivity == true else {
+            return
+        }
+        let key = Key(account: accountPeerId.toInt64(), peer: peerId.toInt64())
+        guard self.needsLoad(key) else {
+            return
+        }
+        let api = MadLinksAPI(context: context)
+        Task {
+            let loaded = try? await api.activity(peerId: peerId)
+            self.lock.lock()
+            self.loading.remove(key)
+            let previous = self.entries[key]?.activity
+            let activity = loaded ?? previous.map { MadLinksActivity(music: $0.music, game: $0.game, interval: max($0.interval, MadLinksActivity.defaultInterval)) } ?? .empty
+            self.entries[key] = Entry(activity: activity, timestamp: CFAbsoluteTimeGetCurrent())
+            self.lock.unlock()
+            if previous?.music != activity.music || previous?.game != activity.game {
+                self.notify(key)
+            }
+        }
+    }
+
+    public func activitySignal(context: AccountContext, peerId: EnginePeer.Id) -> Signal<MadLinksActivity?, NoError> {
+        let accountPeerId = context.account.peerId
+        let poll: Signal<MadLinksActivity?, NoError> = Signal { subscriber in
+            subscriber.putNext(self.activity(accountPeerId: accountPeerId, peerId: peerId))
+            let matches: (Notification) -> Bool = { notification in
+                guard let account = notification.userInfo?["account"] as? Int64, let peer = notification.userInfo?["peer"] as? Int64 else {
+                    return false
+                }
+                return account == accountPeerId.toInt64() && peer == peerId.toInt64()
+            }
+            let activityObserver = NotificationCenter.default.addObserver(forName: MadLinksActivityCache.didChangeNotification, object: nil, queue: nil, using: { notification in
+                if matches(notification) {
+                    subscriber.putNext(self.activity(accountPeerId: accountPeerId, peerId: peerId))
+                }
+            })
+            let profileObserver = NotificationCenter.default.addObserver(forName: MadLinksCache.didChangeNotification, object: nil, queue: nil, using: { notification in
+                if matches(notification) {
+                    subscriber.putNext(self.activity(accountPeerId: accountPeerId, peerId: peerId))
+                    self.load(context: context, peerId: peerId)
+                }
+            })
+            let timer = SwiftSignalKit.Timer(timeout: self.tickInterval, repeat: true, completion: {
+                self.load(context: context, peerId: peerId)
+            }, queue: Queue.mainQueue())
+            timer.start()
+            MadLinksCache.shared.load(context: context, peerId: peerId)
+            self.load(context: context, peerId: peerId)
+            return ActionDisposable {
+                timer.invalidate()
+                NotificationCenter.default.removeObserver(activityObserver)
+                NotificationCenter.default.removeObserver(profileObserver)
+            }
+        }
+        return poll |> distinctUntilChanged
     }
 }

@@ -353,6 +353,10 @@ public final class GlobalControlPanelsContext {
                 )
                 |> mapToSignal { suggestions, dismissedSuggestions, needsPasswordSetup, newSessionReviews, newBotConnectionReviews, data, birthdays, starsSubscriptionsContext, accountFreezeConfiguration -> Signal<ChatListNotice?, NoError> in
                     let (accountPeer, birthday) = data
+                    var suggestions = suggestions
+                    if madHidesPaid(.paidPromos) {
+                        suggestions.removeAll(where: { [.gracePremium, .xmasPremiumGift, .annualPremium, .upgradePremium, .restorePremium].contains($0) })
+                    }
                     
                     if let newSessionReview = newSessionReviews.first {
                         return .single(.reviewLogin(newSessionReview: newSessionReview, totalCount: newSessionReviews.count))

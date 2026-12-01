@@ -560,6 +560,10 @@ public final class AgentRunner {
                 self.finish(error: "Добавь API-ключ в настройках агента.")
                 return
             }
+            guard AgentConsent.isGranted(settings) else {
+                self.finish(error: "Сначала дай согласие на передачу данных провайдеру в настройках агента.")
+                return
+            }
             if settings.currentModel.isEmpty {
                 self.finish(error: "Выбери модель в настройках агента.")
                 return

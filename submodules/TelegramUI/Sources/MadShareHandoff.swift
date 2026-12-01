@@ -91,7 +91,7 @@ enum MadShareHandoff {
                 return .done
             }
         })
-        let controller = context.sharedContext.makeShareController(context: context, params: ShareControllerParams(subject: subject, fromForeignApp: true, externalShare: false))
+        let controller = context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: subject, fromForeignApp: true, externalShare: false))
         parent.present(controller, in: .window(.root))
     }
 }

@@ -340,18 +340,12 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
         
         let queryAndFoundItems = combineLatest(searchableItems.get(), faqSearchableItems(context: context, resolvedUrl: resolvedFaqUrl, suggestAccountDeletion: true))
         |> mapToSignal { searchableItems, faqSearchableItems -> Signal<(String, [SettingsSearchableItem])?, NoError> in
+            let index = SettingsSearchIndex(items: searchableItems)
+            let faqIndex = SettingsSearchIndex(items: faqSearchableItems)
             return self.searchQuery.get()
             |> mapToSignal { query -> Signal<(String, [SettingsSearchableItem])?, NoError> in
                 if let query = query, !query.isEmpty {
-                    let results = searchSettingsItems(items: searchableItems, query: query)
-                    let faqResults = searchSettingsItems(items: faqSearchableItems, query: query)
-                    let finalResults: [SettingsSearchableItem]
-                    //if faqResults.first?.id == .faq(1) {
-                    //    finalResults = faqResults + results
-                    //} else {
-                        finalResults = results + faqResults
-                    //}
-                    return .single((query, finalResults))
+                    return .single((query, index.search(query) + faqIndex.search(query)))
                 } else {
                     return .single(nil)
                 }

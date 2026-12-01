@@ -24,12 +24,15 @@ public struct MadLinksAccount: Equatable {
     public let displayName: String?
     public let url: String?
     public let verified: Bool
-    public let visible: Bool
-    public let position: Int
-    public let label: MadLinksAccountLabel
-    public let icon: String
+    public private(set) var visible: Bool
+    public private(set) var position: Int
+    public private(set) var label: MadLinksAccountLabel
+    public private(set) var icon: String
+    public let activitySupported: Bool
+    public private(set) var activity: Bool
+    public let activityReconnect: Bool
 
-    public init(id: String, platform: String, handle: String, displayName: String?, url: String?, verified: Bool, visible: Bool, position: Int, label: MadLinksAccountLabel = .handle, icon: String = "default") {
+    public init(id: String, platform: String, handle: String, displayName: String?, url: String?, verified: Bool, visible: Bool, position: Int, label: MadLinksAccountLabel = .handle, icon: String = "default", activitySupported: Bool = false, activity: Bool = false, activityReconnect: Bool = false) {
         self.id = id
         self.platform = platform
         self.handle = handle
@@ -40,6 +43,9 @@ public struct MadLinksAccount: Equatable {
         self.position = position
         self.label = label
         self.icon = icon
+        self.activitySupported = activitySupported
+        self.activity = activity
+        self.activityReconnect = activityReconnect
     }
 
     public var usesFavicon: Bool {
@@ -75,33 +81,137 @@ public struct MadLinksAccount: Equatable {
     }
 
     public func withVisible(_ visible: Bool) -> MadLinksAccount {
-        return MadLinksAccount(id: self.id, platform: self.platform, handle: self.handle, displayName: self.displayName, url: self.url, verified: self.verified, visible: visible, position: self.position, label: self.label, icon: self.icon)
+        var result = self
+        result.visible = visible
+        return result
     }
 
     public func withPosition(_ position: Int) -> MadLinksAccount {
-        return MadLinksAccount(id: self.id, platform: self.platform, handle: self.handle, displayName: self.displayName, url: self.url, verified: self.verified, visible: self.visible, position: position, label: self.label, icon: self.icon)
+        var result = self
+        result.position = position
+        return result
     }
 
     public func withIcon(_ icon: String) -> MadLinksAccount {
-        return MadLinksAccount(id: self.id, platform: self.platform, handle: self.handle, displayName: self.displayName, url: self.url, verified: self.verified, visible: self.visible, position: self.position, label: self.label, icon: icon)
+        var result = self
+        result.icon = icon
+        return result
     }
 
     public func withLabel(_ label: MadLinksAccountLabel) -> MadLinksAccount {
-        return MadLinksAccount(id: self.id, platform: self.platform, handle: self.handle, displayName: self.displayName, url: self.url, verified: self.verified, visible: self.visible, position: self.position, label: label, icon: self.icon)
+        var result = self
+        result.label = label
+        return result
+    }
+
+    public func withActivity(_ activity: Bool) -> MadLinksAccount {
+        var result = self
+        result.activity = activity
+        return result
+    }
+}
+
+public struct MadLinksActivity: Equatable {
+    public struct Timeline: Equatable {
+        public let progress: Double
+        public let duration: Double
+        public let receivedAt: Double
+
+        public init(progress: Double, duration: Double, receivedAt: Double) {
+            self.duration = max(0.0, duration)
+            self.progress = min(self.duration, max(0.0, progress))
+            self.receivedAt = receivedAt
+        }
+
+        public func position(at timestamp: Double) -> Double {
+            return min(self.duration, self.progress + max(0.0, timestamp - self.receivedAt))
+        }
+
+        public static func format(_ seconds: Double) -> String {
+            let total = max(0, Int(seconds.rounded(.down)))
+            let hours = total / 3600
+            let minutes = (total % 3600) / 60
+            let rest = total % 60
+            if hours > 0 {
+                return String(format: "%d:%02d:%02d", hours, minutes, rest)
+            }
+            return String(format: "%d:%02d", minutes, rest)
+        }
+    }
+
+    public struct Music: Equatable {
+        public let platform: String
+        public let title: String
+        public let artist: String
+        public let album: String?
+        public let artwork: String?
+        public let url: String?
+        public let timeline: Timeline?
+
+        public init(platform: String, title: String, artist: String, album: String?, artwork: String?, url: String?, timeline: Timeline? = nil) {
+            self.platform = platform
+            self.title = title
+            self.artist = artist
+            self.album = album
+            self.artwork = artwork
+            self.url = url
+            self.timeline = timeline
+        }
+
+        public var line: String {
+            return self.artist.isEmpty ? self.title : "\(self.title) — \(self.artist)"
+        }
+    }
+
+    public struct Game: Equatable {
+        public let platform: String
+        public let name: String
+        public let artwork: String?
+        public let url: String?
+        public let startedAt: Int64?
+
+        public init(platform: String, name: String, artwork: String?, url: String?, startedAt: Int64?) {
+            self.platform = platform
+            self.name = name
+            self.artwork = artwork
+            self.url = url
+            self.startedAt = startedAt
+        }
+    }
+
+    public static let minimumInterval: Double = 5.0
+    public static let defaultInterval: Double = 30.0
+
+    public let music: Music?
+    public let game: Game?
+    public let interval: Double
+
+    public init(music: Music?, game: Game?, interval: Double = MadLinksActivity.defaultInterval) {
+        self.music = music
+        self.game = game
+        self.interval = max(MadLinksActivity.minimumInterval, interval)
+    }
+
+    public static let empty = MadLinksActivity(music: nil, game: nil)
+
+    public var isEmpty: Bool {
+        return self.music == nil && self.game == nil
     }
 }
 
 public struct MadLinksProfile: Equatable {
     public let design: MadLinksDesign
     public let accounts: [MadLinksAccount]
+    public let hasActivity: Bool
 
-    public init(design: MadLinksDesign, accounts: [MadLinksAccount]) {
+    public init(design: MadLinksDesign, accounts: [MadLinksAccount], hasActivity: Bool = false) {
         self.design = design
         self.accounts = accounts
+        self.hasActivity = hasActivity || accounts.contains(where: { $0.activity })
     }
 
     public var publicProfile: MadLinksProfile {
-        return MadLinksProfile(design: self.design, accounts: self.accounts.filter { $0.visible })
+        return MadLinksProfile(design: self.design, accounts: self.accounts.filter { $0.visible }, hasActivity: self.hasActivity)
     }
 }
 
@@ -112,14 +222,72 @@ public struct MadLinksPlatform: Equatable {
     public let method: String
     public let available: Bool
     public let needsClientId: Bool
+    public let icon: String?
 
-    public init(id: String, name: String, category: MadLinksCategory?, method: String, available: Bool, needsClientId: Bool = false) {
+    public init(id: String, name: String, category: MadLinksCategory?, method: String, available: Bool, needsClientId: Bool = false, icon: String? = nil) {
         self.id = id
         self.name = name
         self.category = category
         self.method = method
         self.available = available
         self.needsClientId = needsClientId
+        self.icon = icon
+    }
+}
+
+public final class MadLinksPlatformRegistry {
+    public static let shared = MadLinksPlatformRegistry()
+
+    private let lock = NSLock()
+    private var names: [String: String] = [:]
+    private var icons: [String: String] = [:]
+    private var favicons: [String: String] = [:]
+
+    public init() {
+    }
+
+    public func registerFavicon(host: String, url: String?) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if let url, MadLinksPlatformRegistry.isValidIcon(url) {
+            self.favicons[host.lowercased()] = url
+        }
+    }
+
+    public func faviconURL(host: String) -> URL? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.favicons[host.lowercased()].flatMap(URL.init(string:))
+    }
+
+    public func register(id: String, name: String?, icon: String?) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if let name, !name.isEmpty {
+            self.names[id] = name
+        }
+        if let icon, MadLinksPlatformRegistry.isValidIcon(icon) {
+            self.icons[id] = icon
+        }
+    }
+
+    public func name(_ id: String) -> String? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.names[id]
+    }
+
+    public func iconURL(_ id: String) -> URL? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.icons[id].flatMap(URL.init(string:))
+    }
+
+    public static func isValidIcon(_ value: String) -> Bool {
+        guard value.count <= 512, let url = URL(string: value), url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else {
+            return false
+        }
+        return true
     }
 }
 
@@ -155,6 +323,9 @@ public enum MadLinksPlatformInfo {
         case "domain":
             return (Locale.preferredLanguages.first ?? "").hasPrefix("ru") ? "Домен" : "Domain"
         default:
+            if let name = MadLinksPlatformRegistry.shared.name(platform) {
+                return name
+            }
             return platform.prefix(1).uppercased() + platform.dropFirst()
         }
     }
@@ -242,8 +413,9 @@ public enum MadLinksParsing {
             return nil
         }
         let design = (object["design"] as? String).flatMap(MadLinksDesign.init(rawValue:)) ?? .row
+        let hasActivity = self.bool(object["hasActivity"]) ?? false
         guard let rawAccounts = object["accounts"] as? [Any] else {
-            return MadLinksProfile(design: design, accounts: [])
+            return MadLinksProfile(design: design, accounts: [], hasActivity: hasActivity)
         }
         var accounts: [MadLinksAccount] = []
         for (index, item) in rawAccounts.enumerated() {
@@ -258,7 +430,39 @@ public enum MadLinksParsing {
             }
             return lhs.offset < rhs.offset
         }.map { $0.element }
-        return MadLinksProfile(design: design, accounts: sorted)
+        return MadLinksProfile(design: design, accounts: sorted, hasActivity: hasActivity)
+    }
+
+    public static func activity(from data: Data) -> MadLinksActivity? {
+        guard let object = self.jsonObject(data) else {
+            return nil
+        }
+        var music: MadLinksActivity.Music?
+        for key in ["music", "game"] {
+            if let item = object[key] as? [String: Any], let platform = item["platform"] as? String, let icon = item["platformIcon"] as? String, MadLinksPlatformRegistry.isValidIcon(icon) {
+                MadLinksPlatformRegistry.shared.register(id: platform, name: nil, icon: icon)
+            }
+        }
+        if let item = object["music"] as? [String: Any], let platform = item["platform"] as? String, let title = item["title"] as? String, !title.isEmpty {
+            var timeline: MadLinksActivity.Timeline?
+            if let progress = (item["progress"] as? NSNumber)?.doubleValue, let duration = (item["duration"] as? NSNumber)?.doubleValue, duration > 0.0 {
+                timeline = MadLinksActivity.Timeline(progress: progress / 1000.0, duration: duration / 1000.0, receivedAt: Date().timeIntervalSince1970)
+            }
+            music = MadLinksActivity.Music(platform: platform, title: title, artist: (item["artist"] as? String) ?? "", album: (item["album"] as? String).flatMap { $0.isEmpty ? nil : $0 }, artwork: self.httpsUrl(item["artwork"]), url: self.httpsUrl(item["url"]), timeline: timeline)
+        }
+        var game: MadLinksActivity.Game?
+        if let item = object["game"] as? [String: Any], let platform = item["platform"] as? String, let name = item["name"] as? String, !name.isEmpty {
+            game = MadLinksActivity.Game(platform: platform, name: name, artwork: self.httpsUrl(item["artwork"]), url: self.httpsUrl(item["url"]), startedAt: (item["startedAt"] as? NSNumber)?.int64Value)
+        }
+        let interval = (object["ttl"] as? NSNumber)?.doubleValue ?? MadLinksActivity.defaultInterval
+        return MadLinksActivity(music: music, game: game, interval: interval)
+    }
+
+    static func httpsUrl(_ value: Any?) -> String? {
+        guard let value = value as? String, value.lowercased().hasPrefix("https://"), URL(string: value) != nil else {
+            return nil
+        }
+        return value
     }
 
     public static func platforms(from data: Data) -> [MadLinksPlatform]? {
@@ -283,7 +487,11 @@ public enum MadLinksParsing {
             let method = (item["method"] as? String) ?? "login"
             let available = self.bool(item["available"]) ?? false
             let needsClientId = self.bool(item["needsClientId"]) ?? false
-            result.append(MadLinksPlatform(id: id, name: name, category: category, method: method, available: available, needsClientId: needsClientId))
+            let icon = (item["icon"] as? String).flatMap { MadLinksPlatformRegistry.isValidIcon($0) ? $0 : nil }
+            if id != "domain" {
+                MadLinksPlatformRegistry.shared.register(id: id, name: item["name"] as? String, icon: icon)
+            }
+            result.append(MadLinksPlatform(id: id, name: name, category: category, method: method, available: available, needsClientId: needsClientId, icon: icon))
         }
         return result
     }
@@ -358,7 +566,12 @@ public enum MadLinksParsing {
         let position = (item["position"] as? NSNumber)?.intValue ?? index
         let label = (item["label"] as? String).flatMap(MadLinksAccountLabel.init(rawValue:)) ?? .handle
         let icon = (item["icon"] as? String).flatMap { ["default", "favicon"].contains($0) ? $0 : nil } ?? "default"
-        return MadLinksAccount(id: id, platform: platform, handle: handle, displayName: displayName, url: url, verified: verified, visible: visible, position: position, label: label, icon: icon)
+        if platform != "domain" {
+            MadLinksPlatformRegistry.shared.register(id: platform, name: item["platformName"] as? String, icon: item["platformIcon"] as? String)
+        } else if let host = url.flatMap(URL.init(string:))?.host, !host.isEmpty {
+            MadLinksPlatformRegistry.shared.registerFavicon(host: host, url: item["favicon"] as? String)
+        }
+        return MadLinksAccount(id: id, platform: platform, handle: handle, displayName: displayName, url: url, verified: verified, visible: visible, position: position, label: label, icon: icon, activitySupported: self.bool(item["activitySupported"]) ?? false, activity: self.bool(item["activity"]) ?? false, activityReconnect: self.bool(item["activityReconnect"]) ?? false)
     }
 
     public static func account(from data: Data) -> MadLinksAccount? {

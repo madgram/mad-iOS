@@ -9,7 +9,7 @@ import ItemListUI
 import AccountContext
 
 public enum MadWhatsNew {
-    public static let version = "13.2-mad.10"
+    public static let version = "13.2-mad.11"
     private static let key = "madgram.lastSeenVersion"
 
     public static func shouldPresent() -> Bool {
@@ -28,6 +28,12 @@ public enum MadWhatsNew {
     static func features(languageCode: String) -> [String] {
         if languageCode == "ru" {
             return [
+                "Код паники, режим стримера, пароль на архив, звонки, настройки и удаление чатов, автоблокировка «сразу»",
+                "Свой двойной тап и свайпы по сообщениям, выделить все сообщения автора, скопировать переписку текстом",
+                "Выбор переводчика с запасным, язык и чистка расшифровки голосовых",
+                "Мут человека в группах, закрепы из заглушённых чатов не приходят, уведомления об удалённых и изменённых сообщениях",
+                "Прятать служебные сообщения, скрыть папку на этом телефоне, чужие обои и платная мишура не мешают",
+                "Таймер сна, звук из голосового, просмотр кода, переименование файла и длинный текст файлом",
                 "Точное число просмотров под постами вместо 5,2K",
                 "Одноразовые медиа можно не сжигать и без включённого призрака",
                 "Свой домен в профиле: подтверждается TXT-записью в DNS",
@@ -38,7 +44,7 @@ public enum MadWhatsNew {
                 "Экспорт сообщений показывает прогресс в процентах, как очистка кеша",
                 "Снятие спойлеров настраивается по местам: личные, группы, каналы, избранное, медиа в профиле",
                 "Кнопка «Обновить данные» у привязанного аккаунта и выбор, что показывать в профиле: адрес или ник",
-                "Аккаунты в профиле: Steam, GitHub, Spotify, Discord и другие, каждый подтверждается входом. Их видят только пользователи mad",
+                "Аккаунты в профиле: Steam, GitHub, Spotify, Discord и другие, каждый подтверждается входом. Их видят только пользователи клиента",
                 "Блокировка чатов пин-кодом, паролем, графическим ключом или Face ID",
                 "Локальный пароль на траты звёзд, подарки и передачу NFT",
                 "Скрытие сообщений по словам и регуляркам",
@@ -49,10 +55,16 @@ public enum MadWhatsNew {
                 "Бесплатный перевод через Google и расшифровка без премиума",
                 "Камера в 4K и 60 кадров, кружки на 0.5x и в лучшем качестве",
                 "ИИ-агент оформляет сообщения: жирный, код, цитаты",
-                "Вход по токену бота, экспорт и импорт настроек, поиск по настройкам mad"
+                "Вход по токену бота, экспорт и импорт настроек, поиск по настройкам клиента"
             ]
         }
         return [
+            "Panic code, streamer mode, a password for archive, calls, settings and deleting chats, «immediately» auto-lock",
+            "Custom double tap and swipes on messages, select all from an author, copy chats as text",
+            "A choice of translator with a backup, voice transcription language and filler cleanup",
+            "Mute a person in groups, no pin notifications from muted chats, notifications about deleted and edited messages",
+            "Hide service messages, hide a folder on this phone, others' wallpapers and paid clutter stay away",
+            "Sleep timer, audio from voice messages, code viewer, renaming files and long text as a file",
             "Exact view counts under posts instead of 5.2K",
             "View-once media can be kept without turning on Ghost Mode",
             "Your own domain in the profile, verified by a DNS TXT record",

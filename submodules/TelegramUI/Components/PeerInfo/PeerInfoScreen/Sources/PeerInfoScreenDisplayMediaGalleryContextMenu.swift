@@ -401,18 +401,16 @@ extension PeerInfoScreenNode {
                         items.append(.separator)
                     }
 
-                    if let legacyPane = pane as? PeerInfoVisualMediaPaneNode {
-                        let revealSpoilers = legacyPane.revealSpoilers
-                        items.append(.action(ContextMenuActionItem(text: strings.localFeatures.messageShot.revealSpoilers, icon: { theme in
-                            if !revealSpoilers {
-                                return UIImage()
-                            }
-                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor)
-                        }, action: { [weak legacyPane] _, a in
-                            a(.default)
-                            legacyPane?.updateRevealSpoilers(!revealSpoilers)
-                        })))
-                    }
+                    let revealSpoilers = pane.revealSpoilers
+                    items.append(.action(ContextMenuActionItem(text: strings.localFeatures.messageShot.revealSpoilers, icon: { theme in
+                        if !revealSpoilers {
+                            return UIImage()
+                        }
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak pane] _, a in
+                        a(.default)
+                        pane?.updateRevealSpoilers(!revealSpoilers)
+                    })))
                 default:
                     break
                 }

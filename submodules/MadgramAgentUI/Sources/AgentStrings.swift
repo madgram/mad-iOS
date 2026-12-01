@@ -2,6 +2,16 @@ import Foundation
 import MadgramAgent
 
 struct AgentStrings {
+    let consentTitle: String
+    let consentText: (String, String) -> String
+    let consentAccept: String
+    let consentMore: String
+    let consentRow: String
+    let consentGranted: String
+    let consentNotGranted: String
+    let consentInfo: String
+    let consentRevoke: String
+    let consentRevokeConfirm: String
     let title: String
     let settingsTitle: String
     let newChat: String
@@ -247,6 +257,25 @@ struct AgentStrings {
         self.accessInfo = t("Каждую отправку ты подтверждаешь сам. Без доступа к чатам агент просто болтает.", "Кожне надсилання ти підтверджуєш сам. Без доступу до чатів агент просто балакає.", "You approve every send yourself. Without chat access the agent just chats.")
         self.clearHistory = t("Очистить историю диалога", "Очистити історію діалогу", "Clear Chat History")
         self.clearHistoryDone = t("История очищена", "Історію очищено", "History cleared")
+        self.consentTitle = t("Передача данных в ИИ", "Передача даних в ШІ", "Sharing data with AI")
+        self.consentText = { provider, host in
+            switch languageCode {
+            case "ru":
+                return "Агент отправляет в \(provider) (\(host)) твои запросы и сообщения, чаты и файлы, которые он открывает, чтобы ответить. Автоответчик отправляет туда входящие сообщения из выбранных чатов. Поисковые запросы уходят в DuckDuckGo.\n\nmad эти данные не получает. \(provider) обрабатывает их по своей политике конфиденциальности. Согласие можно отозвать в настройках агента."
+            case "uk":
+                return "Агент надсилає в \(provider) (\(host)) твої запити та повідомлення, чати й файли, які він відкриває, щоб відповісти. Автовідповідач надсилає туди вхідні повідомлення з вибраних чатів. Пошукові запити йдуть у DuckDuckGo.\n\nmad ці дані не отримує. \(provider) обробляє їх за своєю політикою конфіденційності. Згоду можна відкликати в налаштуваннях агента."
+            default:
+                return "The agent sends \(provider) (\(host)) your requests and the messages, chats and files it opens to answer. The auto-responder sends incoming messages from the chats you selected. Search queries go to DuckDuckGo.\n\nmad does not receive this data. \(provider) processes it under its own privacy policy. You can withdraw consent in the agent settings."
+            }
+        }
+        self.consentAccept = t("Согласен", "Згоден", "I Agree")
+        self.consentMore = t("Политика конфиденциальности", "Політика конфіденційності", "Privacy Policy")
+        self.consentRow = t("Согласие на передачу данных", "Згода на передачу даних", "Data sharing consent")
+        self.consentGranted = t("Дано", "Надано", "Given")
+        self.consentNotGranted = t("Не дано", "Не надано", "Not given")
+        self.consentInfo = t("Без согласия агент и автоответчик ничего не отправляют провайдеру. Согласие действует для выбранного провайдера и адреса.", "Без згоди агент і автовідповідач нічого не надсилають провайдеру. Згода діє для вибраного провайдера й адреси.", "Without consent, the agent and the auto-responder send nothing to the provider. Consent applies to the selected provider and address.")
+        self.consentRevoke = t("Отозвать", "Відкликати", "Withdraw")
+        self.consentRevokeConfirm = t("Отозвать согласие? Агент и автоответчик перестанут отправлять данные провайдеру.", "Відкликати згоду? Агент і автовідповідач перестануть надсилати дані провайдеру.", "Withdraw consent? The agent and the auto-responder will stop sending data to the provider.")
     }
 
     func providerTitle(_ provider: AgentProviderKind) -> String {

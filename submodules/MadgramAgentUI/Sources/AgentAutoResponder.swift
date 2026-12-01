@@ -136,7 +136,7 @@ public final class AgentAutoResponder {
         guard recent.count < max(1, entry.maxRepliesPerHour) else {
             return
         }
-        guard let apiKey = AgentKeychain.apiKey(for: settings.provider), !settings.currentModel.isEmpty else {
+        guard let apiKey = AgentKeychain.apiKey(for: settings.provider), !settings.currentModel.isEmpty, AgentConsent.isGranted(settings) else {
             return
         }
         self.inFlight.insert(key)

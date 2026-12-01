@@ -2,8 +2,13 @@ import Foundation
 import UIKit
 
 public class ChatSwipeToReplyRecognizer: UIPanGestureRecognizer {
+    public static var madAllowsRightSwipe: () -> Bool = {
+        return false
+    }
+
     public var validatedGesture = false
     public var firstLocation: CGPoint = CGPoint()
+    private var firstWindowX: CGFloat = 0.0
     public var allowBothDirections: Bool = true
     
     public var shouldBegin: (() -> Bool)?
@@ -28,6 +33,7 @@ public class ChatSwipeToReplyRecognizer: UIPanGestureRecognizer {
         } else {
             let touch = touches.first!
             self.firstLocation = touch.location(in: self.view)
+            self.firstWindowX = touch.location(in: nil).x
         }
     }
     
@@ -40,6 +46,8 @@ public class ChatSwipeToReplyRecognizer: UIPanGestureRecognizer {
         
         if !self.validatedGesture {
             if !self.allowBothDirections && translation.x > 0.0 {
+                self.state = .failed
+            } else if translation.x > 0.0 && self.firstWindowX < 44.0 {
                 self.state = .failed
             } else if absTranslationY > 2.0 && absTranslationY > absTranslationX * 2.0 {
                 self.state = .failed

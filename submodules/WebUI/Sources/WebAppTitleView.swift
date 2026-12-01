@@ -30,6 +30,8 @@ public final class WebAppTitleView: UIView {
     private var titleCredibilityIconView: ComponentHostView<Empty>?
     private var titleVerificationIconView: ComponentHostView<Empty>?
     
+    public var longPressed: (() -> Void)?
+
     public var title: WebAppTitle = WebAppTitle(title: "", counter: "", isVerified: false) {
         didSet {
             if self.title != oldValue {
@@ -104,6 +106,14 @@ public final class WebAppTitleView: UIView {
         
         self.addSubnode(self.titleNode)
         self.addSubnode(self.subtitleNode)
+
+        self.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGesture(_:))))
+    }
+
+    @objc private func longPressGesture(_ recognizer: UILongPressGestureRecognizer) {
+        if recognizer.state == .began {
+            self.longPressed?()
+        }
     }
     
     required public init?(coder aDecoder: NSCoder) {

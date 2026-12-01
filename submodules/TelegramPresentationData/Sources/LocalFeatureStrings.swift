@@ -225,6 +225,7 @@ public struct LocalFeatureStrings {
     public let deleteOwnMessages: DeleteOwnMessagesFeatureStrings
     public let extras: MadgramExtraFeatureStrings
     public let more: MadgramMoreFeatureStrings
+    public let sessions: MadgramSessionStrings
 
     public init(strings: PresentationStrings) {
         let languageCode = strings.baseLanguageCode
@@ -234,6 +235,7 @@ public struct LocalFeatureStrings {
             .map(String.init) ?? "en"
         self.extras = MadgramExtraFeatureStrings(languageCode: languageCode)
         self.more = MadgramMoreFeatureStrings(languageCode: languageCode)
+        self.sessions = MadgramSessionStrings(languageCode: languageCode)
 
         switch languageCode {
         case "ru":
@@ -357,7 +359,7 @@ public struct LocalFeatureStrings {
                 callbackDataTitle: "Callback data",
                 hideStoryStrip: "Скрывать ленту историй",
                 hideStoryStripInfo: "Убирает ленту историй сверху списка чатов. Сами истории никуда не пропадают.",
-                showAppBadge: "Плашка mad в статус-баре",
+                showAppBadge: "Плашка клиента в статус-баре",
                 showAppBadgeInfo: "Показывает капсулу MADGRAM у выреза экрана. Выключите, чтобы её скрыть.",
                 disableStoryCameraSwipe: "Отключить свайп к камере",
                 disableStoryCameraSwipeInfo: "Не открывает камеру историй свайпом от списка чатов.",
@@ -574,7 +576,7 @@ public struct LocalFeatureStrings {
                 callbackDataTitle: "Callback data",
                 hideStoryStrip: "Приховувати стрічку історій",
                 hideStoryStripInfo: "Прибирає стрічку історій угорі списку чатів. Самі історії нікуди не зникають.",
-                showAppBadge: "Плашка mad у статус-барі",
+                showAppBadge: "Плашка клієнта у статус-барі",
                 showAppBadgeInfo: "Показує капсулу MADGRAM біля вирізу екрана. Вимкніть, щоб її приховати.",
                 disableStoryCameraSwipe: "Вимкнути свайп до камери",
                 disableStoryCameraSwipeInfo: "Не відкриває камеру історій свайпом зі списку чатів.",

@@ -190,6 +190,17 @@ func sparseMessageListSegmentItems(peerId: PeerId, topMessages: [Message], skele
     return (items, totalCount)
 }
 
+func sparseMessageListThreadItems(peerId: PeerId, layout: (items: [SparseMessageList.State.Item], totalCount: Int), topMessages: [Message], totalCount: Int) -> (items: [SparseMessageList.State.Item], totalCount: Int) {
+    guard totalCount > layout.totalCount else {
+        return layout
+    }
+    let oldest = topMessages.last(where: { $0.id.peerId == peerId })
+    let placeholderId = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: oldest.flatMap { max(1, $0.id.id - 1) } ?? (Int32.max - 1))
+    var items = layout.items
+    items.append(SparseMessageList.State.Item(index: layout.totalCount, content: .placeholder(id: placeholderId, timestamp: oldest?.timestamp ?? 0)))
+    return (items, totalCount)
+}
+
 /// Whether a segment's count is its full length. Its server positions give it; so does a local
 /// window (`topMessages`, the history view before the peer filter) that reaches another peer's
 /// messages: a channel's `.associated` view continues into the group it was migrated from, every

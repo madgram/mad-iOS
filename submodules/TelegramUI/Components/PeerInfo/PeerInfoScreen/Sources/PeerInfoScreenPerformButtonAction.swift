@@ -8,6 +8,7 @@ import UndoUI
 import ContextUI
 import TelegramPresentationData
 import TelegramUIPreferences
+import SettingsUI
 import NotificationPeerExceptionController
 import NotificationExceptionsScreen
 import TranslateUI
@@ -15,6 +16,7 @@ import TelegramNotices
 import AlertComponent
 import WalletContext
 import WalletSendScreen
+import PeerInfoData
 
 extension PeerInfoScreenNode {
     func performButtonAction(key: PeerInfoHeaderButtonKey, buttonNode: PeerInfoHeaderButtonNode?, gesture: ContextGesture?) {
@@ -396,8 +398,8 @@ extension PeerInfoScreenNode {
                     return .single(items)
                 }
                 
-                let allHeaderButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.isOpenedFromChat, isExpanded: false, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: data.threadData?.info))
-                let headerButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.isOpenedFromChat, isExpanded: true, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: strongSelf.data?.threadData?.info))
+                let allHeaderButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.headerIsInUserChat, isExpanded: false, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: data.threadData?.info))
+                let headerButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.headerIsInUserChat, isExpanded: true, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: strongSelf.data?.threadData?.info))
                 
                 let filteredButtons = allHeaderButtons.subtracting(headerButtons)
                 
@@ -519,6 +521,44 @@ extension PeerInfoScreenNode {
                         f(.dismissWithoutContent)
                         self?.madToggleChatLock()
                     })))
+                    if !MadPeerMemory.shared.history(peerId: strongSelf.peerId).isEmpty {
+                        items.append(.action(ContextMenuActionItem(text: more.pack.history, icon: { theme in
+                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Time"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, f in
+                            f(.dismissWithoutContent)
+                            guard let self else {
+                                return
+                            }
+                            self.controller?.push(madPeerHistoryController(context: self.context, peerId: self.peerId))
+                        })))
+                    }
+                    if strongSelf.peerId.namespace == Namespaces.Peer.CloudUser, let madPeer = strongSelf.data?.peer, case let .user(madUser) = madPeer, madUser.botInfo == nil {
+                        let pack = more.pack
+                        items.append(.action(ContextMenuActionItem(text: pack.privacyForPeer, icon: { theme in
+                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, f in
+                            f(.dismissWithoutContent)
+                            guard let self else {
+                                return
+                            }
+                            self.controller?.push(madPeerPrivacyController(context: self.context, peer: madPeer))
+                        })))
+                        items.append(.action(ContextMenuActionItem(text: pack.howSeeMeByPeer, icon: { theme in
+                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Eye"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, f in
+                            f(.dismissWithoutContent)
+                            guard let self else {
+                                return
+                            }
+                            let context = self.context
+                            let isContact = self.data?.isContact ?? false
+                            let _ = (context.engine.privacy.requestAccountPrivacySettings()
+                            |> take(1)
+                            |> deliverOnMainQueue).startStandalone(next: { [weak self] privacy in
+                                self?.controller?.push(madMakeProfilePreview(context: context, viewer: MadProfileViewer(title: madPeer.compactDisplayTitle, peerId: madPeer.id, isContact: isContact, privacy: privacy)))
+                            })
+                        })))
+                    }
                     if strongSelf.peerId.namespace == Namespaces.Peer.CloudUser {
                         let isWatched = MadStores.presenceWatched.current.contains(strongSelf.peerId.toInt64())
                         items.append(.action(ContextMenuActionItem(text: more.notifyPresence, icon: { theme in
@@ -984,6 +1024,20 @@ extension PeerInfoScreenNode {
                             }
                             self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: nowHidden ? filterStrings.messagesHidden : filterStrings.messagesShown, timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
                         })))
+                        if !isHidden {
+                            let pack = presentationData.strings.localFeatures.more.pack
+                            let isMuted = MadStores.mutedSenders.current.contains(authorId)
+                            items.append(.action(ContextMenuActionItem(text: isMuted ? pack.unmuteSender : pack.muteSender, icon: { theme in
+                                generateTintedImage(image: UIImage(bundleImageName: isMuted ? "Chat/Context Menu/Unmute" : "Chat/Context Menu/Muted"), color: theme.contextMenu.primaryColor)
+                            }, action: { [weak self] _, f in
+                                f(.dismissWithoutContent)
+                                let nowMuted = MadStores.toggleMutedSender(authorId)
+                                guard let self else {
+                                    return
+                                }
+                                self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: nowMuted ? pack.senderMuted : pack.senderUnmuted, timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                            })))
+                        }
                     }
                     
                     if strongSelf.peerId.namespace == Namespaces.Peer.CloudUser && user.botInfo == nil && !user.flags.contains(.isSupport) {

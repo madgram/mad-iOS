@@ -444,7 +444,7 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
             for i in 0 ..< self.tabBarItems.count {
                 self.updateNodeImage(i, layout: false)
                 
-                self.tabBarNodeContainers[i].badgeBackgroundNode.image = self.badgeImage
+                self.tabBarNodeContainers[i].badgeBackgroundNode.image = self.madBadgeImage(for: self.tabBarItems[i].item)
             }
             
             if let validLayout = self.validLayout {
@@ -678,7 +678,15 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
     
+    private func madBadgeImage(for item: UITabBarItem) -> UIImage {
+        guard let color = item.badgeColor else {
+            return self.badgeImage
+        }
+        return generateStretchableFilledCircleImage(diameter: 18.0, color: color, strokeColor: self.theme.rootController.tabBar.badgeStrokeColor, strokeWidth: 1.0, backgroundColor: nil) ?? self.badgeImage
+    }
+
     private func updateNodeBadge(_ index: Int, value: String) {
+        self.tabBarNodeContainers[index].badgeBackgroundNode.image = self.madBadgeImage(for: self.tabBarItems[index].item)
         self.tabBarNodeContainers[index].badgeValue = value
         if self.tabBarNodeContainers[index].badgeValue != self.tabBarNodeContainers[index].appliedBadgeValue {
             if let validLayout = self.validLayout {

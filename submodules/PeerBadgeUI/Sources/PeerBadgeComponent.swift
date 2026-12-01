@@ -9,6 +9,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
+import TooltipUI
 
 public final class PeerBadgeComponent: Component {
     public typealias EnvironmentType = Empty
@@ -95,7 +96,7 @@ public final class PeerBadgeComponent: Component {
             if let action = component.action {
                 action()
             } else {
-                presentPeerBadgeInfo(context: component.context, badge: component.badge)
+                presentPeerBadgeInfo(context: component.context, badge: component.badge, sourceView: self)
             }
         }
 
@@ -103,9 +104,9 @@ public final class PeerBadgeComponent: Component {
             self.component = component
             self.componentState = state
             self.accessibilityLabel = component.badge.title
-            self.accessibilityHint = localizedPeerBadgeStrings(
+            self.accessibilityHint = localizedPeerBadgeDetailsHint(
                 languageCode: component.context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
-            ).detailsHint
+            )
 
             transition.setFrame(view: self.placeholderView, frame: CGRect(origin: .zero, size: component.size))
             self.placeholderView.layer.cornerRadius = component.size.width * 0.3
@@ -233,37 +234,90 @@ public final class PeerBadgeComponent: Component {
     }
 }
 
-private struct PeerBadgeStrings {
-    let close: String
-    let openLink: String
-    let detailsHint: String
-}
-
-private func localizedPeerBadgeStrings(languageCode: String) -> PeerBadgeStrings {
+private func localizedPeerBadgeDetailsHint(languageCode: String) -> String {
     if languageCode.hasPrefix("ru") {
-        return PeerBadgeStrings(
-            close: "Закрыть",
-            openLink: "Открыть ссылку",
-            detailsHint: "Показать описание бейджа"
-        )
+        return "Показать описание бейджа"
     } else if languageCode.hasPrefix("uk") {
-        return PeerBadgeStrings(
-            close: "Закрити",
-            openLink: "Відкрити посилання",
-            detailsHint: "Показати опис бейджа"
-        )
+        return "Показати опис бейджа"
     } else {
-        return PeerBadgeStrings(
-            close: "Close",
-            openLink: "Open Link",
-            detailsHint: "Show badge details"
-        )
+        return "Show badge details"
     }
 }
 
-public func presentPeerBadgeInfo(context: AccountContext, badge: PeerBadge) {
-    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-    let strings = localizedPeerBadgeStrings(languageCode: presentationData.strings.baseLanguageCode)
-    let controller = PeerBadgeCardController(context: context, badge: badge, strings: PeerBadgeCardStrings(close: strings.close, openLink: strings.openLink))
+private let peerBadgeTitleLimit = 40
+private let peerBadgeDescriptionLimit = 140
+private let peerBadgeMaxMarksPerCharacter = 2
+
+func peerBadgeTooltipText(_ value: String, limit: Int, singleLine: Bool) -> String {
+    var scalars = String.UnicodeScalarView()
+    var marks = 0
+    for scalar in value.unicodeScalars {
+        let properties = scalar.properties
+        switch properties.generalCategory {
+        case .nonspacingMark, .enclosingMark, .spacingMark:
+            marks += 1
+            if marks > peerBadgeMaxMarksPerCharacter {
+                continue
+            }
+        case .control, .format, .lineSeparator, .paragraphSeparator:
+            marks = 0
+            if scalar == "\u{200D}" || (0xE0020 ... 0xE007F).contains(scalar.value) {
+                scalars.append(scalar)
+            } else if scalar == "\n" && !singleLine {
+                scalars.append(scalar)
+            } else {
+                scalars.append(" ")
+            }
+            continue
+        default:
+            marks = 0
+        }
+        scalars.append(scalar)
+    }
+    var lines = String(scalars).components(separatedBy: "\n").map { line in
+        line.split(whereSeparator: { $0 == " " }).joined(separator: " ")
+    }.filter { !$0.isEmpty }
+    if lines.count > 3 {
+        lines = Array(lines.prefix(3))
+    }
+    let text = lines.joined(separator: singleLine ? " " : "\n")
+    if text.count <= limit {
+        return text
+    }
+    return String(text.prefix(limit - 1)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+}
+
+public func presentPeerBadgeInfo(context: AccountContext, badge: PeerBadge, sourceView: UIView) {
+    guard let window = sourceView.window else {
+        return
+    }
+    let title = peerBadgeTooltipText(badge.title, limit: peerBadgeTitleLimit, singleLine: true)
+    let description = peerBadgeTooltipText(badge.description, limit: peerBadgeDescriptionLimit, singleLine: false)
+    if title.isEmpty && description.isEmpty {
+        return
+    }
+    let text = NSMutableAttributedString()
+    if !title.isEmpty {
+        text.append(NSAttributedString(string: title, font: Font.semibold(14.0), textColor: .white))
+    }
+    if !description.isEmpty {
+        if text.length != 0 {
+            text.append(NSAttributedString(string: "\n", font: Font.regular(4.0), textColor: .white))
+        }
+        text.append(NSAttributedString(string: description, font: Font.regular(13.0), textColor: UIColor(white: 1.0, alpha: 0.75)))
+    }
+    let sourceRect = sourceView.convert(sourceView.bounds, to: window)
+    let showBelow = sourceRect.minY < window.safeAreaInsets.top + 120.0
+    let controller = TooltipScreen(
+        account: context.account,
+        sharedContext: context.sharedContext,
+        text: .attributedString(text: text),
+        constrainWidth: 260.0,
+        location: .point(sourceRect, showBelow ? .top : .bottom),
+        displayDuration: .custom(4.0),
+        shouldDismissOnTouch: { _, _ in
+            return .dismiss(consume: false)
+        }
+    )
     context.sharedContext.mainWindow?.present(controller, on: .root)
 }

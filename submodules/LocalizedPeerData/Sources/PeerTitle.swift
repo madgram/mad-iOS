@@ -17,6 +17,8 @@ public extension EnginePeer {
                 return lastName
             } else if let _ = user.phone {
                 return "" //formatPhoneNumber("+\(phone)")
+            } else if let name = MadPeerMemory.shared.deletedName(peerId: user.id) {
+                return name
             } else {
                 return "Deleted Account"
             }
@@ -55,6 +57,8 @@ public extension EnginePeer {
                 return lastName
             } else if let _ = user.phone {
                 return "" //formatPhoneNumber("+\(phone)")
+            } else if let name = MadPeerMemory.shared.deletedName(peerId: user.id) {
+                return "\(name) · \(strings.User_DeletedAccount)"
             } else {
                 return strings.User_DeletedAccount
             }

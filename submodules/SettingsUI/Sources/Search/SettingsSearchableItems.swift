@@ -1,4 +1,5 @@
 import Foundation
+import MadgramText
 import MadProfileLinks
 import MadgramAgentUI
 import UIKit
@@ -9,6 +10,7 @@ import TelegramUIPreferences
 import TelegramCallsUI
 import OverlayStatusController
 import AccountContext
+import MadLockUI
 import PassportUI
 import LocalAuth
 import CallListUI
@@ -77,6 +79,7 @@ public struct SettingsSearchableItem {
     let alternate: [String]
     let icon: SettingsSearchableItemIcon
     let breadcrumbs: [String]
+    let details: [String]
     let isVisible: Bool
     public let present: (AccountContext, NavigationController?, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void) -> Void
     
@@ -86,6 +89,7 @@ public struct SettingsSearchableItem {
         alternate: [String] = [],
         icon: SettingsSearchableItemIcon = .privacy,
         breadcrumbs: [String] = [],
+        details: [String] = [],
         isVisible: Bool = true,
         present: @escaping (AccountContext, NavigationController?, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void) -> Void
     ) {
@@ -94,12 +98,17 @@ public struct SettingsSearchableItem {
         self.alternate = alternate
         self.icon = icon
         self.breadcrumbs = breadcrumbs
+        self.details = details
         self.isVisible = isVisible
         self.present = present
     }
     
     func withUpdatedTitle(_ title: String) -> SettingsSearchableItem {
-        return SettingsSearchableItem(id: self.id, title: title, alternate: self.alternate, icon: self.icon, breadcrumbs: self.breadcrumbs, isVisible: self.isVisible,  present: self.present)
+        return SettingsSearchableItem(id: self.id, title: title, alternate: self.alternate, icon: self.icon, breadcrumbs: self.breadcrumbs, details: self.details, isVisible: self.isVisible, present: self.present)
+    }
+
+    func withAddedDetails(_ details: [String]) -> SettingsSearchableItem {
+        return SettingsSearchableItem(id: self.id, title: self.title, alternate: self.alternate, icon: self.icon, breadcrumbs: self.breadcrumbs, details: self.details + details, isVisible: self.isVisible, present: self.present)
     }
 }
 
@@ -801,16 +810,6 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
     
     items.append(
         SettingsSearchableItem(
-            id: "stars/top-up",
-            icon: .stars,
-            isVisible: false,
-            present: { context, navigationController, present in
-                openResolvedUrl(.starsTopup(amount: nil, purpose: nil), navigationController, present)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
             id: "stars/stats",
             icon: .stars,
             isVisible: false,
@@ -818,78 +817,6 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
                 let starsRevenueStatsContext = StarsRevenueStatsContext(account: context.account, peerId: context.account.peerId, ton: false)
                 let controller = context.sharedContext.makeStarsStatisticsScreen(context: context, peerId: context.account.peerId, revenueContext: starsRevenueStatsContext)
                 present(.push, controller)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "stars/gift",
-            icon: .stars,
-            isVisible: false,
-            present: { context, navigationController, present in
-                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                
-                let _ = combineLatest(queue: Queue.mainQueue(),
-                    context.engine.payments.starsTopUpOptions(),
-                    context.account.stateManager.contactBirthdays |> take(1)
-                ).start(next: { [weak navigationController] options, birthdays in
-                    guard let starsContext = context.starsContext else {
-                        return
-                    }
-                    let controller = context.sharedContext.makeStarsGiftController(context: context, birthdays: birthdays, completion: { [weak navigationController] peerIds in
-                        guard let peerId = peerIds.first else {
-                            return
-                        }
-                        let purchaseController = context.sharedContext.makeStarsPurchaseScreen(
-                            context: context,
-                            starsContext: starsContext,
-                            options: options,
-                            purpose: .gift(peerId: peerId),
-                            targetPeerId: nil,
-                            customTheme: nil,
-                            completion: { [weak navigationController] stars in
-                                if let navigationController {
-                                    var controllers = navigationController.viewControllers
-                                    controllers = controllers.filter { !($0 is ContactSelectionController) }
-                                    navigationController.setViewControllers(controllers, animated: true)
-                                }
-                                
-                                Queue.mainQueue().after(2.0) {
-                                    let resultController = UndoOverlayController(
-                                        presentationData: presentationData,
-                                        content: .universal(
-                                            animation: "star_reaction_appear",
-                                            scale: 0.066,
-                                            colors: [:],
-                                            title: nil,
-                                            text: presentationData.strings.Stars_Intro_StarsSent(Int32(stars)),
-                                            customUndoText: presentationData.strings.Stars_Intro_StarsSent_ViewChat,
-                                            timeout: nil
-                                        ),
-                                        elevatedLayout: false,
-                                        action: { [weak navigationController] action in
-                                            if case .undo = action, let navigationController {
-                                                let _ = (context.engine.data.get(
-                                                    TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                                                )
-                                                |> deliverOnMainQueue).start(next: { peer in
-                                                    guard let peer else {
-                                                        return
-                                                    }
-                                                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true))
-                                                })
-                                            }
-                                            return true
-                                        }
-                                    )
-                                    present(.immediate, resultController)
-                                }
-                            }
-                        )
-                        present(.push, purchaseController)
-                    })
-                    present(.push, controller)
-                })
             }
         )
     )
@@ -1032,16 +959,12 @@ private func myProfileSearchableItems(context: AccountContext) -> [SettingsSearc
                     guard let peer = peer else {
                         return
                     }
-                    let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfile,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    )
-                    present(.push, controller)
+                    // Not on the main actor. No source: the search's screen isn't known here.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfile, push: { controller in
+                            present(.push, controller)
+                        })
+                    }
                 })
             }
         )
@@ -1058,21 +981,18 @@ private func myProfileSearchableItems(context: AccountContext) -> [SettingsSearc
                     guard let peer = peer else {
                         return
                     }
-                    let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfile,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    )
-                    present(.push, controller)
+                    // Not on the main actor. No source: the search's screen isn't known here. Edit mode starts after the
+                    // push, a turn later as before, in the same continuation.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfile, push: { controller in
+                            present(.push, controller)
 
-                    Queue.mainQueue().justDispatch {
-                        if let controller = controller as? PeerInfoScreen {
-                            controller.activateEdit()
-                        }
+                            Queue.mainQueue().justDispatch {
+                                if let controller = controller as? PeerInfoScreen {
+                                    controller.activateEdit()
+                                }
+                            }
+                        })
                     }
                 })
             }
@@ -1092,16 +1012,12 @@ private func myProfileSearchableItems(context: AccountContext) -> [SettingsSearc
                     guard let peer = peer else {
                         return
                     }
-                    let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfileGifts,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    )
-                    present(.push, controller)
+                    // Not on the main actor. No source: the search's screen isn't known here.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfileGifts, push: { controller in
+                            present(.push, controller)
+                        })
+                    }
                 })
             }
         )
@@ -1164,8 +1080,12 @@ private func callSearchableItems(context: AccountContext) -> [SettingsSearchable
     let icon: SettingsSearchableItemIcon = .calls
     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
     
-    let presentCallSettings: (AccountContext, (SettingsSearchableItemPresentation, ViewController?) -> Void, CallListEntryTag?) -> Void = { context, present, itemTag in
-        present(.push, CallListController(context: context, mode: .navigation, focusOnItemTag: itemTag))
+    let presentCallSettings: (AccountContext, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void, CallListEntryTag?) -> Void = { context, present, itemTag in
+        MadLock.requireSection(.lockCalls, strings: context.sharedContext.currentPresentationData.with { $0 }.strings, completion: { success in
+            if success {
+                present(.push, CallListController(context: context, mode: .navigation, focusOnItemTag: itemTag))
+            }
+        })
     }
     return [
         SettingsSearchableItem(
@@ -3224,7 +3144,7 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
                 }
             }
             
-            present(.push, DataUsageScreen(context: context, stats: stats, mediaAutoDownloadSettings: mediaAutoDownloadSettings, makeAutodownloadSettingsController: { isCellular in
+            present(.push, DataUsageScreen(context: context, stats: stats, mediaAutoDownloadSettings: mediaAutoDownloadSettings, showsCellularAutoDownloadSettings: currentDeviceHasCellularCapability(), makeAutodownloadSettingsController: { isCellular in
                 return autodownloadMediaConnectionTypeController(context: context, connectionType: isCellular ? .cellular : .wifi)
             }, focusOnItemTag: itemTag))
         })
@@ -3344,6 +3264,7 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
             alternate: synonyms(strings.SettingsSearch_Synonyms_Data_AutoDownloadUsingCellular),
             icon: icon,
             breadcrumbs: [strings.Settings_ChatSettings, strings.ChatSettings_AutoDownloadTitle.capitalized],
+            isVisible: currentDeviceHasCellularCapability(),
             present: { context, _, present in
                 presentAutodownloadMediaSettings(context, present, .cellular, nil)
             }
@@ -3587,14 +3508,17 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
                 presentSaveIncomingMediaSettings(context, present, .channels, .deleteExceptions)
             }
         ),
+        // "Use Less Data for Calls" is gone (no call engine read it); its link (tg://settings/data/less-data-calls)
+        // still opens Data and Storage, and search no longer lists it.
         SettingsSearchableItem(
             id: "data/less-data-calls",
             title: strings.CallSettings_UseLessData,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Data_CallsUseLessData),
             icon: icon,
             breadcrumbs: [strings.Settings_ChatSettings, strings.Settings_CallSettings],
+            isVisible: false,
             present: { context, _, present in
-                presentDataSettings(context, present, .useLessVoiceData)
+                presentDataSettings(context, present, nil)
             }
         ),
         SettingsSearchableItem(
@@ -4497,94 +4421,41 @@ func settingsSearchableItems(
     }
 }
 
-private func stringTokens(_ string: String) -> [EngineDataBuffer] {
-    let nsString = string.folding(options: .diacriticInsensitive, locale: .current).lowercased() as NSString
-    
-    let flag = UInt(kCFStringTokenizerUnitWord)
-    let tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, nsString, CFRangeMake(0, nsString.length), flag, CFLocaleCopyCurrent())
-    var tokenType = CFStringTokenizerAdvanceToNextToken(tokenizer)
-    var tokens: [EngineDataBuffer] = []
-    
-    var addedTokens = Set<EngineDataBuffer>()
-    while tokenType != [] {
-        let currentTokenRange = CFStringTokenizerGetCurrentTokenRange(tokenizer)
-        
-        if currentTokenRange.location >= 0 && currentTokenRange.length != 0 {
-            let token = EngineDataBuffer(length: currentTokenRange.length * 2)
-            nsString.getCharacters(token.memory.assumingMemoryBound(to: unichar.self), range: NSMakeRange(currentTokenRange.location, currentTokenRange.length))
-            if !addedTokens.contains(token) {
-                tokens.append(token)
-                addedTokens.insert(token)
-            }
-        }
-        tokenType = CFStringTokenizerAdvanceToNextToken(tokenizer)
-    }
-    
-    return tokens
-}
+final class SettingsSearchIndex {
+    let items: [SettingsSearchableItem]
+    private let index: MadFuzzySearchIndex
 
-private func matchStringTokens(_ tokens: [EngineDataBuffer], with other: [EngineDataBuffer]) -> Bool {
-    if other.isEmpty {
-        return false
-    } else if other.count == 1 {
-        let otherToken = other[0]
-        for token in tokens {
-            if otherToken.isPrefix(to: token) {
-                return true
-            }
-        }
-    } else {
-        for otherToken in other {
-            var found = false
-            for token in tokens {
-                if otherToken.isPrefix(to: token) {
-                    found = true
-                    break
-                }
-            }
-            if !found {
-                return false
-            }
-        }
-        return true
-    }
-    return false
-}
-
-func searchSettingsItems(items: [SettingsSearchableItem], query: String) -> [SettingsSearchableItem] {
-    let showAll = query == "#all"
-
-    let queryTokens = stringTokens(query.lowercased())
-    
-    var result: [SettingsSearchableItem] = []
-    for item in items {
-        guard item.isVisible || showAll else {
-            continue
-        }
-        var string = item.title
-        if !item.alternate.isEmpty {
+    init(items: [SettingsSearchableItem]) {
+        self.items = items
+        self.index = MadFuzzySearchIndex(documents: items.map { item in
+            var fields: [MadFuzzySearchIndex.Field] = [MadFuzzySearchIndex.Field(item.title, weight: 3)]
             for alternate in item.alternate {
-                let trimmed = alternate.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    string += " \(trimmed)"
+                fields.append(MadFuzzySearchIndex.Field(alternate, weight: 2))
+            }
+            if item.breadcrumbs.count > 1 {
+                fields.append(MadFuzzySearchIndex.Field(item.breadcrumbs.suffix(from: 1).joined(separator: " "), weight: 1))
+            }
+            for detail in item.details {
+                fields.append(MadFuzzySearchIndex.Field(detail, weight: 1))
+            }
+            return fields
+        })
+    }
+
+    func search(_ query: String) -> [SettingsSearchableItem] {
+        if query == "#all" {
+            return self.items.map { item in
+                if item.title.isEmpty && !item.isVisible, let id = item.id.base as? String {
+                    return item.withUpdatedTitle(id)
                 }
+                return item
             }
         }
-        if item.breadcrumbs.count > 1 {
-            string += " \(item.breadcrumbs.suffix(from: 1).joined(separator: " "))"
-        }
-        
-        let tokens = stringTokens(string)
-        if showAll || matchStringTokens(tokens, with: queryTokens) {
-            var item = item
-            if item.title.isEmpty && !item.isVisible, let id = item.id.base as? String {
-                item = item.withUpdatedTitle(id)
-            }
-            result.append(item)
+        return self.index.search(query).compactMap { hit in
+            let item = self.items[hit.index]
+            return item.isVisible ? item : nil
         }
     }
-    
-    return result
 }
 
 public func handleSettingsPathUrl(context: AccountContext, path: String, navigationController: NavigationController) {
@@ -4670,7 +4541,7 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
     let extras = local.extras
     let root = local.madgram.title
     var items: [SettingsSearchableItem] = []
-    func add(_ id: String, _ title: String, _ category: MadSettingsCategory?, _ alternate: [String] = []) {
+    func add(_ id: String, _ title: String, _ category: MadSettingsCategory?, _ alternate: [String] = [], details: [String] = []) {
         let breadcrumbs: [String]
         switch category {
         case .interface:
@@ -4688,7 +4559,7 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
         case .none:
             breadcrumbs = []
         }
-        items.append(SettingsSearchableItem(id: "mad/" + id, title: title, alternate: alternate, icon: .madgram, breadcrumbs: breadcrumbs, present: { context, _, present in
+        items.append(SettingsSearchableItem(id: "mad/" + id, title: title, alternate: alternate, icon: .madgram, breadcrumbs: breadcrumbs, details: details, present: { context, _, present in
             present(.push, madgramSettingsController(context: context, category: category))
         }))
     }
@@ -4706,6 +4577,8 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
     add("birthdays", more.hideBirthdays, .hiding)
     add("camera", more.cameraSection, .interface, [more.cameraResolution, more.cameraFrameRate, "4K", "60"])
     add("round-quality", more.roundVideoQuality, .interface, [more.roundVideoUltraWide])
+    add("new-profile", more.newProfileScreen, .interface, ["профиль", "profile"])
+    add("round-muted", more.roundVideoMuted, .interface, ["кружок", "кружки", "звук", "микрофон", "round", "sound", "mute"])
     add("similar", more.hideSimilarChannels, .hiding)
     add("proxy", more.hideProxySponsor, .hiding)
     add("foreign-agent", more.hideForeignAgentLabels, .hiding, ["иноагент"])
@@ -4717,7 +4590,7 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
     add("links", more.cleanSentLinks, .chats, [more.cleanOpenedLinks, "utm", "fbclid"])
     add("view-once", more.forceViewOnceVoice, .messages)
     add("inline-via", more.sendInlineWithoutVia, .messages, ["via"])
-    add("translate", more.freeTranslation, .messages, ["Google", "перевод"])
+    add("translate", more.freeTranslation, .messages, MadBuildFlavor.isAppStore ? ["перевод"] : ["Google", "перевод"])
     add("transcribe", more.freeTranscription, .messages, ["расшифровка"])
     add("phone", more.hidePhoneEverywhere, .hiding)
     items.append(SettingsSearchableItem(id: "mad/accounts", title: more.accounts.title, alternate: more.accounts.searchKeywords, icon: .madgram, breadcrumbs: [root, extras.categoryPrivacy], present: { context, _, present in
@@ -4728,14 +4601,15 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
     add("presence", more.presenceWatched, .privacy)
     add("password", more.localPassword, .privacy, [more.lockedChats, more.spendLock, "Face ID"])
     add("backup", more.backupSection, .other, [more.exportSettings, more.importSettings])
+    add("websocket", more.webSocketConnection, .other, ["WebSocket", "прокси", "proxy", "VPN", "впн", "соединение", "подключение", "connection"])
     add("spoilers", extras.revealTextSpoilers, .chats, [extras.revealMediaSpoilers, extras.spoilersSaved, "спойлер", "spoiler"])
     add("ads", extras.hidePromotedPosts, .hiding, [extras.hideSponsoredMessages, "реклама", "ads"])
     add("seconds", extras.timeSeconds, .interface, ["секунды", "seconds"])
     add("exact-views", more.exactViewCounts, .chats, ["просмотры", "views", "5,2K"])
     add("companion", extras.chatCompanion, .interface, ["уточка", "duck", "3D"])
     add("changelog", more.changelogShow, .other, ["что нового", "what's new", "changelog"])
-    func push(_ id: String, _ title: String, _ breadcrumbs: [String], _ alternate: [String], _ controller: @escaping (AccountContext) -> ViewController) {
-        items.append(SettingsSearchableItem(id: "mad/" + id, title: title, alternate: alternate, icon: .madgram, breadcrumbs: breadcrumbs, present: { context, _, present in
+    func push(_ id: String, _ title: String, _ breadcrumbs: [String], _ alternate: [String], details: [String] = [], _ controller: @escaping (AccountContext) -> ViewController) {
+        items.append(SettingsSearchableItem(id: "mad/" + id, title: title, alternate: alternate, icon: .madgram, breadcrumbs: breadcrumbs, details: details, present: { context, _, present in
             present(.push, controller(context))
         }))
     }
@@ -4745,5 +4619,54 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
     push("online-groups", extras.showOnlineInGroups, [root, extras.categoryInterface], ["онлайн", "online"], { interfaceTuningSettingsController(context: $0) })
     push("deleted-opacity", extras.deletedOpacity, [root, local.localMessageArchive.title], ["удалённые", "deleted"], { localMessageArchiveSettingsController(context: $0) })
     push("reactions-notifications", more.reactionNotificationTitle, [], ["реакции", "reactions", "уведомления"], { reactionNotificationSettingsController(context: $0) })
+    items.append(contentsOf: madPackSearchableItems(context: context))
+
+    let rows = madSettingsSearchRows(strings: local)
+    var infoByTitle: [String: String] = [:]
+    for row in rows {
+        if let info = row.info, !info.isEmpty, infoByTitle[row.title] == nil {
+            infoByTitle[row.title] = info
+        }
+    }
+    items = items.map { item in
+        if let info = infoByTitle[item.title] {
+            return item.withAddedDetails([info])
+        }
+        return item
+    }
+    var known = Set(items.map { $0.title })
+    for row in rows where !known.contains(row.title) {
+        known.insert(row.title)
+        add("row/" + row.title, row.title, row.category, details: row.info.map { [$0] } ?? [])
+    }
+    let screens: [(String, String, Any, (AccountContext) -> ViewController)] = [
+        ("ghost", local.ghostMode.title, local.ghostMode, { ghostModeSettingsController(context: $0) }),
+        ("archive", local.localMessageArchive.title, local.localMessageArchive, { localMessageArchiveSettingsController(context: $0) }),
+        ("interface", local.interfaceTuning.title, local.interfaceTuning, { interfaceTuningSettingsController(context: $0) }),
+        ("filters", local.messageFilter.title, local.messageFilter, { messageFilterSettingsController(context: $0) })
+    ]
+    for (id, screenTitle, screenStrings, controller) in screens {
+        for (title, info) in madTitleInfoPairs(screenStrings) where !known.contains(title) {
+            known.insert(title)
+            push(id + "/" + title, title, [root, screenTitle], [], details: [info], controller)
+        }
+    }
     return items
+}
+
+private func madTitleInfoPairs(_ value: Any) -> [(String, String)] {
+    var texts: [String: String] = [:]
+    var labels: [String] = []
+    for child in Mirror(reflecting: value).children {
+        if let label = child.label, let text = child.value as? String {
+            texts[label] = text
+            labels.append(label)
+        }
+    }
+    return labels.compactMap { label in
+        guard !label.hasSuffix("Info"), let title = texts[label], !title.isEmpty, let info = texts[label + "Info"] else {
+            return nil
+        }
+        return (title, info)
+    }
 }

@@ -1,3 +1,4 @@
+#if !MAD_APPSTORE
 import Foundation
 import SwiftSignalKit
 
@@ -78,3 +79,4 @@ public enum MadGoogleTranslate {
         }
     }
 }
+#endif

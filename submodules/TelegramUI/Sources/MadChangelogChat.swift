@@ -8,6 +8,8 @@ import TelegramUIPreferences
 import SettingsUI
 import MadgramAgent
 import AppBundle
+import MadgramText
+import MadProfileLinks
 
 enum MadChangelogToggle {
     case agentTab
@@ -17,6 +19,80 @@ enum MadChangelogToggle {
     case spoilersSaved
     case silent
     case hide
+
+    init?(key: String) {
+        switch key {
+        case "agentTab":
+            self = .agentTab
+        case "agentNotifications":
+            self = .agentNotifications
+        case "revealText":
+            self = .revealText
+        case "revealMedia":
+            self = .revealMedia
+        case "spoilersSaved":
+            self = .spoilersSaved
+        case "silent":
+            self = .silent
+        case "hide":
+            self = .hide
+        default:
+            return nil
+        }
+    }
+}
+
+struct MadChangelogRemote: Codable, Equatable {
+    let version: String
+    let ru: String
+    let en: String
+    let notifyRu: String
+    let notifyEn: String
+
+    private static let key = "madgram.changelog.remote"
+
+    static var stored: MadChangelogRemote? {
+        guard let data = UserDefaults.standard.data(forKey: self.key), let value = try? JSONDecoder().decode(MadChangelogRemote.self, from: data), !value.version.isEmpty else {
+            return nil
+        }
+        return value
+    }
+
+    static func store(_ value: MadChangelogRemote?) {
+        if let value, let data = try? JSONEncoder().encode(value) {
+            UserDefaults.standard.set(data, forKey: self.key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: self.key)
+        }
+    }
+
+    func text(ru isRussian: Bool) -> String {
+        let primary = isRussian ? self.ru : self.en
+        return primary.isEmpty ? (isRussian ? self.en : self.ru) : primary
+    }
+
+    func notification(ru isRussian: Bool) -> String {
+        let primary = isRussian ? self.notifyRu : self.notifyEn
+        return primary.isEmpty ? (isRussian ? self.notifyEn : self.notifyRu) : primary
+    }
+
+    static func fetch(completion: @escaping (MadChangelogRemote?, Bool) -> Void) {
+        var request = URLRequest(url: MadLinksConfig.baseUrl.appendingPathComponent("api/v1/changelog"))
+        request.timeoutInterval = 15.0
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            var result: (MadChangelogRemote?, Bool) = (nil, false)
+            if status == 204 {
+                result = (nil, true)
+            } else if status == 200, let data, let value = try? JSONDecoder().decode(MadChangelogRemote.self, from: data), !value.version.isEmpty {
+                result = (value, true)
+            }
+            DispatchQueue.main.async {
+                completion(result.0, result.1)
+            }
+        }).resume()
+    }
 }
 
 private struct MadChangelogPage {
@@ -96,6 +172,40 @@ private func buildChangelog(ru: Bool, state: (MadChangelogToggle) -> Bool) -> [M
         .bold(p("галочки живые", "the checkboxes are live")),
         p(": тапнул, и функция сразу включилась или выключилась.", ": tap one and the feature turns on or off right away.")
     )))
+
+    page.add(.heading(text: p("🆕 в этом обновлении", "🆕 in this update"), level: 2))
+    page.add(.heading(text: p("🔒 защита", "🔒 protection"), level: 3))
+    page.add(bullets([
+        concat(l("код паники", "panic code", "panic"), p(": второй код на экране пароля, клиент откроется как обычно и выйдет из отмеченных аккаунтов", ": a second code on the passcode screen, the app opens as usual and logs out of the checked accounts")),
+        concat(l("режим стримера", "streamer mode", "streamer"), p(": при записи экрана и airplay закрытые чаты и превью в записи чёрные", ": while recording the screen or using airplay, locked chats and previews show up black in the recording")),
+        concat(l("пароль на разделы", "a password for sections", "privacy"), p(": архив, секретные чаты, звонки, настройки, удаление чатов и удалённые сообщения", ": archive, secret chats, calls, settings, deleting chats and deleted messages")),
+        concat(l("автоблокировка «сразу»", "«immediately» auto-lock", "privacy"), p(" и «через 5 секунд»", " and «in 5 seconds»")),
+        concat(l("проверка перед отправкой", "a check before sending", "privacy"), p(": клиент переспросит, если в сообщении ключ, пароль, номер карты или фраза от кошелька", ": the app asks again if a message has a key, password, card number or wallet phrase")),
+        concat(l("приватность для одного человека", "privacy for one person", "privacy"), p(" прямо из его профиля и экран «как меня видят»", " right from their profile, and a «how others see me» screen"))
+    ]))
+    page.add(.heading(text: p("💬 чаты", "💬 chats"), level: 3))
+    page.add(bullets([
+        concat(l("свой двойной тап и свайпы", "custom double tap and swipes", "gestures"), p(": ответ, пересылка, перевод, копирование, избранное", ": reply, forward, translate, copy, saved messages")),
+        concat(l("служебные сообщения", "service messages", "service-messages"), p(" прячутся по типам, вступления сворачиваются в одну строку", " hide by type, joins collapse into one line")),
+        p("скрыть папку только на этом телефоне: зажми её вкладку", "hide a folder on this phone only: long-press its tab"),
+        p("выделить все сообщения автора и скопировать выбранное текстом", "select all messages from an author and copy the selection as text"),
+        concat(l("чужие обои и темы", "others' wallpapers and themes", "chats"), p(" можно не ставить, жирный и моно видно в превью", " can be ignored, bold and mono show in previews"))
+    ]))
+    page.add(.heading(text: p("✉️ сообщения и медиа", "✉️ messages and media"), level: 3))
+    page.add(bullets([
+        concat(l("переводчик на выбор", "a choice of translator", "translation"), p(": telegram, google или apple прямо на телефоне, плюс запасной", ": telegram, google or apple on the phone, plus a backup")),
+        concat(l("язык голосовых", "voice message language", "transcription"), p(" для расшифровки и чистка «эээ»", " for transcription and «uh» cleanup")),
+        p("таймер сна в меню скорости плеера, звук из голосового, кружка или видео, сохранение стикеров", "a sleep timer in the player speed menu, audio from voice messages, round videos or videos, saving stickers"),
+        concat(l("текст и код", "text and code", "messages"), p(" открываются с подсветкой, файл можно переименовать, длинный текст уходит одним .txt", " open with highlighting, files can be renamed, long text goes as one .txt"))
+    ]))
+    page.add(.heading(text: p("🔔 уведомления и люди", "🔔 notifications and people"), level: 3))
+    page.add(bullets([
+        concat(l("мут одного человека", "mute one person", "filters"), p(" в группах, закрепы из заглушённых чатов больше не приходят", " in groups, pins from muted chats no longer arrive")),
+        concat(l("удалил или изменил сообщение", "a message was deleted or edited", "notifications"), p(", тебя удалили из группы", ", you were removed from a group")),
+        p("имя закрытого чата не видно в уведомлении, а при скрытых превью пишется тип: фото, голосовое, стикер", "a locked chat's name never shows in notifications, and with hidden previews you see the type: photo, voice, sticker"),
+        concat(l("имена удалённых аккаунтов", "names of deleted accounts", "privacy"), p(" и история имён и аватарок, которые видел клиент", " and the history of names and photos the app has seen")),
+        concat(l("платная мишура", "paid clutter", "hiding"), p(", рейтинг и лишние кнопки у поля ввода прячутся", ", the rating and extra input buttons can be hidden"))
+    ]))
 
     page.add(.heading(text: p("✨ ии-агент", "✨ ai agent"), level: 2))
     page.add(.paragraph(concat(
@@ -226,7 +336,46 @@ private func buildChangelog(ru: Bool, state: (MadChangelogToggle) -> Bool) -> [M
 }
 
 final class MadChangelogChat {
+    private final class WeakContext {
+        weak var value: AccountContext?
+
+        init(_ value: AccountContext) {
+            self.value = value
+        }
+    }
+
     private static var observers: [Int64: [NSObjectProtocol]] = [:]
+    private static var contexts: [Int64: WeakContext] = [:]
+    private static var lastFetch: Double = 0.0
+    private static var isFetching = false
+
+    private static var version: String {
+        return MadChangelogRemote.stored?.version ?? MadWhatsNew.version
+    }
+
+    private static func fetchRemote(force: Bool) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard !self.isFetching, force || now - self.lastFetch > 30.0 * 60.0 else {
+            return
+        }
+        self.isFetching = true
+        MadChangelogRemote.fetch(completion: { value, isValid in
+            self.isFetching = false
+            guard isValid else {
+                return
+            }
+            self.lastFetch = CFAbsoluteTimeGetCurrent()
+            guard value != MadChangelogRemote.stored else {
+                return
+            }
+            MadChangelogRemote.store(value)
+            for (_, weakContext) in self.contexts {
+                if let context = weakContext.value {
+                    self.sync(context: context)
+                }
+            }
+        })
+    }
 
     private static func isRussian(_ context: AccountContext) -> Bool {
         let code = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
@@ -254,7 +403,28 @@ final class MadChangelogChat {
 
     private static func sections(context: AccountContext) -> [MadChangelogPage] {
         let accountId = context.account.peerId.toInt64()
-        return buildChangelog(ru: self.isRussian(context), state: { self.state($0, accountId: accountId) })
+        let isRussian = self.isRussian(context)
+        if let remote = MadChangelogRemote.stored {
+            let text = remote.text(ru: isRussian)
+            if !text.isEmpty {
+                let document = MadChangelogMarkdown.parse(text)
+                var page = MadChangelogPage()
+                page.blocks = document.blocks
+                for (path, key) in document.toggles {
+                    guard let toggle = MadChangelogToggle(key: key), path.count == 2, path[0] < page.blocks.count, case let .list(items, ordered) = page.blocks[path[0]], path[1] < items.count, case let .text(itemText, number, _) = items[path[1]] else {
+                        continue
+                    }
+                    var updatedItems = items
+                    updatedItems[path[1]] = .text(itemText, number, self.state(toggle, accountId: accountId))
+                    page.blocks[path[0]] = .list(items: updatedItems, ordered: ordered)
+                    page.toggles[path] = toggle
+                }
+                if !page.blocks.isEmpty {
+                    return [page]
+                }
+            }
+        }
+        return buildChangelog(ru: isRussian, state: { self.state($0, accountId: accountId) })
     }
 
     private static func attribute(_ page: MadChangelogPage) -> RichTextMessageAttribute {
@@ -267,8 +437,12 @@ final class MadChangelogChat {
 
     static func attach(context: AccountContext) {
         let accountId = context.account.peerId.toInt64()
+        self.contexts[accountId] = WeakContext(context)
         if self.observers[accountId] == nil {
             var observers: [NSObjectProtocol] = []
+            observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: { _ in
+                self.fetchRemote(force: false)
+            }))
             observers.append(NotificationCenter.default.addObserver(forName: MadChangelogPreferences.didChangeNotification, object: nil, queue: .main, using: { [weak context] _ in
                 if let context {
                     self.sync(context: context)
@@ -284,6 +458,7 @@ final class MadChangelogChat {
             self.observers[accountId] = observers
         }
         self.sync(context: context)
+        self.fetchRemote(force: true)
     }
 
     static func sync(context: AccountContext) {
@@ -295,7 +470,7 @@ final class MadChangelogChat {
         if let image = UIImage(bundleImageName: "Mad/ChangelogAvatar") {
             avatarData = image.jpegData(compressionQuality: 0.9)
         }
-        let version = MadWhatsNew.version
+        let version = self.version
         let engine = context.engine
         let _ = (engine.messages.madLocalChatPrepare(name: "mad", avatarJpeg: avatarData, avatarSide: 640)
         |> then(Signal<Never, NoError>.complete())
@@ -331,7 +506,7 @@ final class MadChangelogChat {
         let accountId = context.account.peerId.toInt64()
         let stored = self.storedMessageIds(accountId: accountId)
         let attributes = self.sections(context: context).map(self.attribute)
-        guard !MadChangelogPreferences.isHidden(accountId: accountId), MadChangelogPreferences.postedVersion(accountId: accountId) == MadWhatsNew.version, stored.count == attributes.count else {
+        guard !MadChangelogPreferences.isHidden(accountId: accountId), MadChangelogPreferences.postedVersion(accountId: accountId) == self.version, stored.count == attributes.count else {
             return
         }
         let _ = context.engine.messages.madLocalChatUpdate(messageIds: stored, richTexts: attributes).startStandalone()
@@ -340,7 +515,9 @@ final class MadChangelogChat {
     private static func notify(ru: Bool) {
         let content = UNMutableNotificationContent()
         content.title = "mad"
-        content.body = ru ? "что нового в mad 13.2: аккаунты и домен в профиле, история диалогов агента, спойлеры по местам" : "what's new in mad 13.2: profile accounts and domains, agent chat history, per-place spoilers"
+        let builtIn = ru ? "что нового в mad 13.2: аккаунты и домен в профиле, история диалогов агента, спойлеры по местам" : "what's new in mad 13.2: profile accounts and domains, agent chat history, per-place spoilers"
+        let remote = MadChangelogRemote.stored?.notification(ru: ru) ?? ""
+        content.body = remote.isEmpty ? builtIn : remote
         content.sound = .default
         content.threadIdentifier = "mad-changelog"
         content.userInfo = ["madAgentNote": true, "peerId": MadLocalChat.peerId.toInt64()]

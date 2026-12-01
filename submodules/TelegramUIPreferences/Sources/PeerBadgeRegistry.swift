@@ -169,19 +169,46 @@ public struct PeerNameStyle: Codable, Equatable {
     }
 }
 
+public struct PeerMark: Codable, Equatable {
+    public let peerType: PeerBadgePeerType
+    public let peerId: Int64
+    public let emojiId: String
+    public let description: String
+
+    public init(peerType: PeerBadgePeerType, peerId: Int64, emojiId: String, description: String) {
+        self.peerType = peerType
+        self.peerId = peerId
+        self.emojiId = emojiId
+        self.description = description
+    }
+
+    public var emojiFileId: Int64? {
+        guard let value = Int64(self.emojiId), value > 0 else {
+            return nil
+        }
+        return value
+    }
+
+    var isValid: Bool {
+        return self.emojiFileId != nil && !self.description.isEmpty && self.description.count <= 200
+    }
+}
+
 public struct PeerBadgeRegistry: Codable, Equatable {
     public let revision: Int64
     public let generatedAt: Int64
     public let badges: [PeerBadge]
     public let assignments: [PeerBadgeAssignment]
     public let names: [PeerNameStyle]
+    public let marks: [PeerMark]
 
-    public init(revision: Int64, generatedAt: Int64, badges: [PeerBadge], assignments: [PeerBadgeAssignment], names: [PeerNameStyle] = []) {
+    public init(revision: Int64, generatedAt: Int64, badges: [PeerBadge], assignments: [PeerBadgeAssignment], names: [PeerNameStyle] = [], marks: [PeerMark] = []) {
         self.revision = revision
         self.generatedAt = generatedAt
         self.badges = badges
         self.assignments = assignments
         self.names = names
+        self.marks = marks
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -190,6 +217,7 @@ public struct PeerBadgeRegistry: Codable, Equatable {
         case badges
         case assignments
         case names
+        case marks
     }
 
     public init(from decoder: Decoder) throws {
@@ -199,6 +227,7 @@ public struct PeerBadgeRegistry: Codable, Equatable {
         self.badges = try container.decode([PeerBadge].self, forKey: .badges)
         self.assignments = try container.decode([PeerBadgeAssignment].self, forKey: .assignments)
         self.names = try container.decodeIfPresent([PeerNameStyle].self, forKey: .names) ?? []
+        self.marks = ((try? container.decodeIfPresent([PeerMark].self, forKey: .marks)) ?? []).filter { $0.isValid }
     }
 
     var namesAreValid: Bool {
@@ -356,6 +385,7 @@ public final class PeerBadgeRegistryStore {
     private var badgeById: [String: PeerBadge] = [:]
     private var assignmentByTarget: [PeerBadgeTarget: PeerBadgeAssignment] = [:]
     private var nameStyleByTarget: [PeerBadgeTarget: PeerNameStyle] = [:]
+    private var markByTarget: [PeerBadgeTarget: PeerMark] = [:]
     private var etag: String?
     private var isStarted = false
     #if DEBUG
@@ -516,6 +546,20 @@ public final class PeerBadgeRegistryStore {
         return style
     }
 
+    public func mark(peerId: EnginePeer.Id) -> PeerMark? {
+        guard let target = PeerBadgeTarget(peerId: peerId) else {
+            return nil
+        }
+        self.lock.lock()
+        let mark = self.markByTarget[target]
+        self.lock.unlock()
+        return mark
+    }
+
+    public func markIconFileId(peerId: EnginePeer.Id) -> Int64? {
+        return self.mark(peerId: peerId)?.emojiFileId
+    }
+
     public func cachedImageData(for badge: PeerBadge, preferredSize: Int = 64) -> Data? {
         guard case let .image(_, _, _, image64Hash, image128Hash) = badge.media else {
             return nil
@@ -620,12 +664,18 @@ public final class PeerBadgeRegistryStore {
             nameStyleByTarget[PeerBadgeTarget(peerType: name.peerType, peerId: name.peerId)] = name
         }
 
+        var markByTarget: [PeerBadgeTarget: PeerMark] = [:]
+        for mark in registry.marks {
+            markByTarget[PeerBadgeTarget(peerType: mark.peerType, peerId: mark.peerId)] = mark
+        }
+
         self.lock.lock()
         let changed = self.registry != registry
         self.registry = registry
         self.badgeById = badgeById
         self.assignmentByTarget = assignmentByTarget
         self.nameStyleByTarget = nameStyleByTarget
+        self.markByTarget = markByTarget
         self.etag = etag
         self.lock.unlock()
 
@@ -668,4 +718,11 @@ public final class PeerBadgeRegistryStore {
             }
         }
     }
+}
+
+public func madMarkIconFileId(peerId: EnginePeer.Id, official: Int64?) -> Int64? {
+    if let official {
+        return official
+    }
+    return PeerBadgeRegistryStore.shared.markIconFileId(peerId: peerId)
 }

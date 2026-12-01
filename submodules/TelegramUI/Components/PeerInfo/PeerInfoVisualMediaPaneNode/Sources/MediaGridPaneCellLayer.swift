@@ -103,6 +103,9 @@ final class MediaGridPaneCellLayer: MediaGridCellLayer {
     override func setImage(_ image: UIImage?) {
         let previousContents = self.contents
         super.setImage(image)
+        if self.displayedImage != nil {
+            self.isRevealed = true
+        }
         self.crossfadeContentsIfReplaced(previousContents: previousContents)
         self.updateShimmer()
     }

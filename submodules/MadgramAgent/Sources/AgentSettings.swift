@@ -270,3 +270,35 @@ public enum AgentKeychain {
         NotificationCenter.default.post(name: AgentSettingsStore.didChangeNotification, object: nil)
     }
 }
+
+public enum AgentConsent {
+    private static let key = "madgram.agent.consent.v1"
+
+    public static func scope(_ settings: AgentSettings) -> String {
+        let host = URL(string: settings.currentBaseUrl)?.host?.lowercased() ?? settings.currentBaseUrl
+        return "\(settings.provider.rawValue):\(host)"
+    }
+
+    public static func host(_ settings: AgentSettings) -> String {
+        return URL(string: settings.currentBaseUrl)?.host?.lowercased() ?? settings.currentBaseUrl
+    }
+
+    public static func isGranted(_ settings: AgentSettings) -> Bool {
+        return (UserDefaults.standard.stringArray(forKey: self.key) ?? []).contains(self.scope(settings))
+    }
+
+    public static func grant(_ settings: AgentSettings) {
+        var values = UserDefaults.standard.stringArray(forKey: self.key) ?? []
+        let scope = self.scope(settings)
+        if !values.contains(scope) {
+            values.append(scope)
+            UserDefaults.standard.set(values, forKey: self.key)
+        }
+        NotificationCenter.default.post(name: AgentSettingsStore.didChangeNotification, object: nil)
+    }
+
+    public static func revokeAll() {
+        UserDefaults.standard.removeObject(forKey: self.key)
+        NotificationCenter.default.post(name: AgentSettingsStore.didChangeNotification, object: nil)
+    }
+}

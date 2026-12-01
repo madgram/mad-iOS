@@ -244,7 +244,13 @@ final class MadAddAccountController: ViewController {
             let tile = MadPlatformTile(frame: .zero)
             tile.platformId = platform.id
             tile.backgroundColor = theme.list.itemBlocksBackgroundColor
-            tile.iconView.image = MadLinksUI.icon(platform.id)
+            let platformId = platform.id
+            MadLinksUI.setIcon(platform: platformId, iconURL: platform.icon.flatMap(URL.init(string:)), apply: { [weak tile] image in
+                guard let tile, tile.platformId == platformId else {
+                    return
+                }
+                tile.iconView.image = image
+            })
             tile.nameLabel.text = platform.id == "domain" ? MadLinksPlatformInfo.name(platform.id) : platform.name
             tile.nameLabel.textColor = theme.list.itemPrimaryTextColor
             tile.statusLabel.textColor = theme.list.itemSecondaryTextColor

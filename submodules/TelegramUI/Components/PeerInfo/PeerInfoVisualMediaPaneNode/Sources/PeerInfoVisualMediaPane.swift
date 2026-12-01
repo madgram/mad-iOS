@@ -14,19 +14,17 @@ public protocol PeerInfoVisualMediaPane: PeerInfoPaneNode {
     func brieflyDisableTouchActions()
     func canZoom(isZoomIn: Bool) -> Bool
     func zoom(isZoomIn: Bool)
+    var revealSpoilers: Bool { get }
+    func updateRevealSpoilers(_ revealSpoilers: Bool)
 }
 
+/// The SparseItemGrid pane (the photo/video grid on the shared-media-grid killswitch, and the lists) has no zoom (the
+/// user's call, 2026-11-16): menus offer none for it.
 extension PeerInfoVisualMediaPaneNode: PeerInfoVisualMediaPane {
     public func canZoom(isZoomIn: Bool) -> Bool {
-        let levels = self.availableZoomLevels()
-        return (isZoomIn ? levels.increment : levels.decrement) != nil
+        return false
     }
 
     public func zoom(isZoomIn: Bool) {
-        let levels = self.availableZoomLevels()
-        guard let level = isZoomIn ? levels.increment : levels.decrement else {
-            return
-        }
-        self.updateZoomLevel(level: level)
     }
 }

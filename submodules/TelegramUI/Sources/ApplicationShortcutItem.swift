@@ -10,6 +10,7 @@ enum ApplicationShortcutItemType: String {
     case savedMessages
     case account
     case appIcon
+    case ghostMode
 }
 
 struct ApplicationShortcutItem: Equatable {
@@ -35,25 +36,29 @@ extension ApplicationShortcutItem {
                 icon = UIApplicationShortcutIcon(templateImageName: "Shortcuts/Account")
             case .appIcon:
                 icon = UIApplicationShortcutIcon(templateImageName: "Shortcuts/AppIcon")
+            case .ghostMode:
+                icon = UIApplicationShortcutIcon(templateImageName: "Shortcuts/Ghost")
         }
         return UIApplicationShortcutItem(type: self.type.rawValue, localizedTitle: self.title, localizedSubtitle: self.subtitle, icon: icon, userInfo: nil)
     }
 }
 
-func applicationShortcutItems(strings: PresentationStrings, otherAccountName: String?) -> [ApplicationShortcutItem] {
+func applicationShortcutItems(strings: PresentationStrings, otherAccountName: String?, isGhostModeEnabled: Bool) -> [ApplicationShortcutItem] {
+    let ghostStrings = strings.localFeatures.more
+    let ghostItem = ApplicationShortcutItem(type: .ghostMode, title: isGhostModeEnabled ? ghostStrings.ghostShortcutExit : ghostStrings.ghostShortcutEnter, subtitle: nil)
     if let otherAccountName = otherAccountName {
         return [
+            ghostItem,
             ApplicationShortcutItem(type: .search, title: strings.Common_Search, subtitle: nil),
-            ApplicationShortcutItem(type: .compose, title: strings.Compose_NewMessage, subtitle: nil),
             ApplicationShortcutItem(type: .savedMessages, title: strings.Conversation_SavedMessages, subtitle: nil),
             ApplicationShortcutItem(type: .account, title: strings.Shortcut_SwitchAccount, subtitle: otherAccountName)
         ]
     } else {
         return [
+            ghostItem,
             ApplicationShortcutItem(type: .search, title: strings.Common_Search, subtitle: nil),
             ApplicationShortcutItem(type: .compose, title: strings.Compose_NewMessage, subtitle: nil),
-            ApplicationShortcutItem(type: .savedMessages, title: strings.Conversation_SavedMessages, subtitle: nil),
-            ApplicationShortcutItem(type: .appIcon, title: strings.Shortcut_AppIcon, subtitle: nil)
+            ApplicationShortcutItem(type: .savedMessages, title: strings.Conversation_SavedMessages, subtitle: nil)
         ]
     }
 }
