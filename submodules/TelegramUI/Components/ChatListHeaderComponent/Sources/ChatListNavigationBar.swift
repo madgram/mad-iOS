@@ -723,10 +723,14 @@ public final class ChatListNavigationBar: Component {
             
             if let classicBackgroundView = self.classicBackgroundView, let classicSeparatorLayer = self.classicSeparatorLayer {
                 // 12.0: a tall fill whose bottom edge follows the visible height, and the hairline right below it.
-                let backgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: visibleSize.height - 1000.0), size: CGSize(width: visibleSize.width, height: 1000.0))
+                var backgroundHeight = visibleSize.height
+                if let activeSearch = component.activeSearch, !activeSearch.isExternal {
+                    backgroundHeight = currentLayout.size.height
+                }
+                let backgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: backgroundHeight - 1000.0), size: CGSize(width: visibleSize.width, height: 1000.0))
                 transition.setFrame(view: classicBackgroundView, frame: backgroundFrame)
                 classicBackgroundView.update(size: backgroundFrame.size, transition: transition.containedViewLayoutTransition)
-                transition.setFrame(layer: classicSeparatorLayer, frame: CGRect(origin: CGPoint(x: 0.0, y: visibleSize.height), size: CGSize(width: visibleSize.width, height: UIScreenPixel)))
+                transition.setFrame(layer: classicSeparatorLayer, frame: CGRect(origin: CGPoint(x: 0.0, y: backgroundHeight), size: CGSize(width: visibleSize.width, height: UIScreenPixel)))
             }
             
             let headerTransition = transition

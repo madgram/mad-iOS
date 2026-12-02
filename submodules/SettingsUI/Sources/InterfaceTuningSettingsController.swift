@@ -35,6 +35,8 @@ private enum InterfaceTuningKey: Int32 {
     case hideGalleryCamera
     case hideBusinessBotPanel
     case showOnlineInGroups
+    case hideNewsTab
+    case subscribeToChats
 }
 
 private final class InterfaceTuningArguments {
@@ -87,6 +89,8 @@ private enum InterfaceTuningEntry: ItemListNodeEntry {
             case .showOnlineInGroups: return 30
             case .startRoundVideoWithRearCamera: return 41
             case .hideGalleryCamera: return 42
+            case .hideNewsTab: return 7
+            case .subscribeToChats: return 29
             }
         }
     }
@@ -187,6 +191,10 @@ private func updatedInterfaceTuningSettings(
         current.hideBusinessBotPanel = value
     case .showOnlineInGroups:
         current.showOnlineInGroups = value
+    case .hideNewsTab:
+        current.hideNewsTab = value
+    case .subscribeToChats:
+        current.subscribeToChats = value
     }
     return current
 }
@@ -221,7 +229,8 @@ public func interfaceTuningSettingsController(context: AccountContext) -> ViewCo
             .toggle(.showTabLabels, .tabs, strings.showTabLabels, strings.showTabLabelsInfo, settings.showTabLabels, barControlsEnabled),
             .toggle(.showSearchShortcut, .tabs, strings.showSearchShortcut, strings.showSearchShortcutInfo, settings.showSearchShortcut, barControlsEnabled),
             .toggle(.stretchBottomBar, .tabs, strings.stretchBottomBar, strings.stretchBottomBarInfo, settings.stretchBottomBar, barControlsEnabled),
-            .footer(7, .tabs, strings.restartNotice),
+            .toggle(.hideNewsTab, .tabs, strings.hideNewsTab, strings.hideNewsTabInfo, settings.hideNewsTab, true),
+            .footer(9, .tabs, strings.restartNotice),
 
             .header(10, .profiles, strings.profilesSection),
             .toggle(.showProfileIdentifiers, .profiles, strings.showProfileIdentifiers, strings.showProfileIdentifiersInfo, settings.showProfileIdentifiers, true),
@@ -235,7 +244,8 @@ public func interfaceTuningSettingsController(context: AccountContext) -> ViewCo
             .toggle(.confirmStoryOpen, .stories, strings.confirmStoryOpen, strings.confirmStoryOpenInfo, settings.confirmStoryOpen, true),
             .toggle(.allowStoryRepost, .stories, strings.allowStoryRepost, strings.allowStoryRepostInfo, settings.allowStoryRepost, true),
 
-            .header(29, .chats, strings.chatsSection),
+            .header(28, .chats, strings.chatsSection),
+            .toggle(.subscribeToChats, .chats, strings.subscribeToChats, strings.subscribeToChatsInfo, settings.subscribeToChats, true),
             .toggle(.showOnlineInGroups, .chats, presentationData.strings.localFeatures.extras.showOnlineInGroups, presentationData.strings.localFeatures.extras.showOnlineInGroupsInfo, settings.showOnlineInGroups, true),
             .toggle(.showCallbackData, .chats, strings.showCallbackData, strings.showCallbackDataInfo, settings.showCallbackData, true),
             .toggle(.hideBusinessBotPanel, .chats, strings.hideBusinessBotPanel, strings.hideBusinessBotPanelInfo, settings.hideBusinessBotPanel, true),

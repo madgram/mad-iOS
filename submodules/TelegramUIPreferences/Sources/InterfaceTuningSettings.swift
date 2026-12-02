@@ -179,6 +179,8 @@ public struct InterfaceTuningSettings: Codable, Equatable {
     public var showPlatformRestricted: Bool
     public var roundVideoMuted: Bool
     public var newProfileScreen: Bool
+    public var hideNewsTab: Bool
+    public var subscribeToChats: Bool
 
     public init(
         concealBottomBar: Bool,
@@ -280,7 +282,9 @@ public struct InterfaceTuningSettings: Codable, Equatable {
         webSocketCloudflareDomains: String = "",
         showPlatformRestricted: Bool = false,
         roundVideoMuted: Bool = false,
-        newProfileScreen: Bool = false
+        newProfileScreen: Bool = false,
+        hideNewsTab: Bool = false,
+        subscribeToChats: Bool = false
     ) {
         self.concealBottomBar = concealBottomBar
         self.showContactsShortcut = showContactsShortcut
@@ -382,6 +386,8 @@ public struct InterfaceTuningSettings: Codable, Equatable {
         self.showPlatformRestricted = showPlatformRestricted
         self.roundVideoMuted = roundVideoMuted
         self.newProfileScreen = newProfileScreen
+        self.hideNewsTab = hideNewsTab
+        self.subscribeToChats = subscribeToChats
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -440,6 +446,8 @@ public struct InterfaceTuningSettings: Codable, Equatable {
         case showPlatformRestricted
         case roundVideoMuted
         case newProfileScreen
+        case hideNewsTab
+        case subscribeToChats
     }
 
     public init(from decoder: Decoder) throws {
@@ -544,6 +552,8 @@ public struct InterfaceTuningSettings: Codable, Equatable {
         self.showPlatformRestricted = try container.decodeIfPresent(Bool.self, forKey: .showPlatformRestricted) ?? false
         self.roundVideoMuted = try container.decodeIfPresent(Bool.self, forKey: .roundVideoMuted) ?? false
         self.newProfileScreen = try container.decodeIfPresent(Bool.self, forKey: .newProfileScreen) ?? false
+        self.hideNewsTab = try container.decodeIfPresent(Bool.self, forKey: .hideNewsTab) ?? false
+        self.subscribeToChats = try container.decodeIfPresent(Bool.self, forKey: .subscribeToChats) ?? false
     }
 
     public func sub(_ toggle: MadSubToggle) -> Bool {

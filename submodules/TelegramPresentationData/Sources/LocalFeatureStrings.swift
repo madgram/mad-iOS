@@ -157,6 +157,10 @@ public struct InterfaceTuningFeatureStrings {
     public let showSearchShortcutInfo: String
     public let stretchBottomBar: String
     public let stretchBottomBarInfo: String
+    public let hideNewsTab: String
+    public let hideNewsTabInfo: String
+    public let subscribeToChats: String
+    public let subscribeToChatsInfo: String
 
     public let showProfileIdentifiers: String
     public let showProfileIdentifiersInfo: String
@@ -341,6 +345,10 @@ public struct LocalFeatureStrings {
                 showSearchShortcutInfo: "Показывает отдельную кнопку поиска рядом с вкладками.",
                 stretchBottomBar: "Растягивать панель",
                 stretchBottomBarInfo: "Сохраняет полную ширину панели, даже если часть вкладок скрыта.",
+                hideNewsTab: "Скрыть «Новости»",
+                hideNewsTabInfo: "Убирает вкладку «Новости» с нижней панели.",
+                subscribeToChats: "Подписка сразу в чаты",
+                subscribeToChatsInfo: "Кнопка «Подписаться» в канале добавляет его в список чатов, как раньше, а не в ленту «Новости».",
                 showProfileIdentifiers: "Показывать ID профиля",
                 showProfileIdentifiersInfo: "Показывает технический идентификатор пользователя, группы или канала в профиле.",
                 showDataCenter: "Показывать дата-центр",
@@ -558,6 +566,10 @@ public struct LocalFeatureStrings {
                 showSearchShortcutInfo: "Показує окрему кнопку пошуку поруч із вкладками.",
                 stretchBottomBar: "Розтягувати панель",
                 stretchBottomBarInfo: "Зберігає повну ширину панелі, навіть якщо частину вкладок приховано.",
+                hideNewsTab: "Сховати «Новини»",
+                hideNewsTabInfo: "Прибирає вкладку «Новини» з нижньої панелі.",
+                subscribeToChats: "Підписка одразу в чати",
+                subscribeToChatsInfo: "Кнопка «Підписатися» в каналі додає його до списку чатів, як раніше, а не до стрічки «Новини».",
                 showProfileIdentifiers: "Показувати ID профілю",
                 showProfileIdentifiersInfo: "Показує технічний ідентифікатор користувача, групи або каналу в профілі.",
                 showDataCenter: "Показувати дата-центр",
@@ -765,6 +777,10 @@ public struct LocalFeatureStrings {
                 showSearchShortcutInfo: "Shows a separate search button next to the tabs.",
                 stretchBottomBar: "Stretch Bottom Bar",
                 stretchBottomBarInfo: "Keeps the bar at full width when some tabs are hidden.",
+                hideNewsTab: "Hide News",
+                hideNewsTabInfo: "Removes the News tab from the bottom bar.",
+                subscribeToChats: "Join to Chats",
+                subscribeToChatsInfo: "Join in a channel adds it to your chat list, as before, not to the News feed.",
                 showProfileIdentifiers: "Show Profile IDs",
                 showProfileIdentifiersInfo: "Shows the technical identifier of a user, group or channel on its profile.",
                 showDataCenter: "Show Data Center",

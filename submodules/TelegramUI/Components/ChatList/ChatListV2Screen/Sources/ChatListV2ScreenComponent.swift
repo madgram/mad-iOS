@@ -691,6 +691,17 @@ final class ChatListV2ScreenComponent: Component {
             }
         }
 
+        private static func closeRevealedOptions(_ page: ChatListV2PageView) {
+            guard page.data.interactionHost.currentState.peerIdWithRevealedOptions != nil else {
+                return
+            }
+            page.data.interactionHost.updateState { state in
+                var state = state
+                state.peerIdWithRevealedOptions = nil
+                return state
+            }
+        }
+
         private func matchNeighbours() {
             for (_, page) in self.pages where page !== self.page {
                 self.matchToHeader(page)
@@ -709,6 +720,7 @@ final class ChatListV2ScreenComponent: Component {
                 bake.end(at: chatListV2HeaderInput(previous.listView.offset))
             }
             previous?.selectionRecognizer.cancel()
+            previous.flatMap(ChatListV2ScreenComponent.View.closeRevealedOptions)
             previous?.setIsShown(false)
             self.suppressesPageLayout = true
             component.shared.setSelectedFolder(id)
@@ -1072,6 +1084,7 @@ final class ChatListV2ScreenComponent: Component {
             switch recognizer.state {
             case .began:
                 screen.dismissAllUndoControllers()
+                self.page.flatMap(ChatListV2ScreenComponent.View.closeRevealedOptions)
                 self.pagerFractionOffset = 0.0
                 let presentedFraction = self.page?.layer.presentation().flatMap { $0.frame.minX / size.width } ?? 0.0
                 if canOpenStoryCamera, !hasLiveStream, self.pagerFraction.isZero, abs(presentedFraction) <= 0.001 {

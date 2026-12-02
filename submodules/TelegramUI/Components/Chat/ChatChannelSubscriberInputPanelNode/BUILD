@@ -21,6 +21,7 @@ swift_library(
         "//submodules/ChatPresentationInterfaceState",
         "//submodules/TelegramUI/Components/Chat/ChatInputPanelNode",
         "//submodules/AccountContext",
+        "//submodules/TelegramUIPreferences",
         "//submodules/TelegramUI/Components/PeerManagement/OldChannelsController",
         "//submodules/TooltipUI",
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",

@@ -11,6 +11,7 @@ import UndoUI
 import ChatPresentationInterfaceState
 import ChatInputPanelNode
 import AccountContext
+import TelegramUIPreferences
 import OldChannelsController
 import TooltipUI
 import TelegramNotices
@@ -128,7 +129,7 @@ private func actionForPeer(context: AccountContext, peer: EnginePeer, interfaceS
                 isBroadcast = true
             }
             // Before the participation switch below: a light join (in_news, not joined) shows the News states.
-            switch newsChannelBarAction(isBroadcast: isBroadcast, isInNews: channel.flags.contains(.isInNews), participation: participation, isMuted: isMuted, featureEnabled: isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium), pending: pending) {
+            switch newsChannelBarAction(isBroadcast: isBroadcast, isInNews: channel.flags.contains(.isInNews), participation: participation, isMuted: isMuted, featureEnabled: isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium) && !InterfaceTuningSettingsStore.shared.current.subscribeToChats, pending: pending) {
             case .addToNews:
                 return .addToNews
             case .addedToNews:
