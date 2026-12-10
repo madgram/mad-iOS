@@ -364,7 +364,11 @@ private func makeTelegramUrl(_ path: String, queryItems: [URLQueryItem] = []) ->
 }
 
 func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
-    let url = InterfaceTuningSettingsStore.shared.cached.cleanOpenedLinks ? MadLinkCleaner.cleanLoose(url) : url
+    var url = InterfaceTuningSettingsStore.shared.cached.cleanOpenedLinks ? MadLinkCleaner.cleanLoose(url) : url
+    if var components = URLComponents(string: url), components.scheme?.lowercased() == "http", let host = components.host?.lowercased(), host == "mad.tg" || host.hasSuffix(".mad.tg"), components.port == nil {
+        components.scheme = "https"
+        url = components.string ?? url
+    }
     if let parsedUrl = URL(string: url), let controller = madgramControllerForDeepLink(context: context, url: parsedUrl), let navigationController {
         MadLock.requireSection(.lockSettings, strings: presentationData.strings, completion: { [weak navigationController] success in
             if success {

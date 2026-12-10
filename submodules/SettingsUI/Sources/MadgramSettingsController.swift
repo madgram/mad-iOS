@@ -121,6 +121,27 @@ public enum MadgramDeepLinkRoute: String, CaseIterable {
 }
 
 public func madgramControllerForDeepLink(context: AccountContext, url: URL) -> ViewController? {
+    if url.scheme?.lowercased() == "mad" {
+        var components: [String] = []
+        if let host = url.host, !host.isEmpty {
+            components.append(host)
+        }
+        components.append(contentsOf: url.pathComponents.filter { $0 != "/" })
+        if components.first?.lowercased() == "settings" {
+            components.removeFirst()
+        }
+        if let first = components.first {
+            if let group = madSettingsGroup(slug: first) {
+                let focusKey = components.count > 1 ? components[1] : nil
+                return madgramSettingsController(context: context, category: group.category, group: group.key, focusKey: focusKey)
+            }
+            let key = ["set", "setting", "toggle"].contains(first.lowercased()) && components.count > 1 ? components[1] : first
+            let strings = context.sharedContext.currentPresentationData.with { $0 }.strings.localFeatures
+            if MadgramDeepLinkRoute.parse(url) == nil || key != first, let (category, groupKey) = madSettingsLocate(key: key, strings: strings) {
+                return madgramSettingsController(context: context, category: category, group: groupKey, focusKey: madSettingsCanonicalKey(key, strings: strings))
+            }
+        }
+    }
     guard let route = MadgramDeepLinkRoute.parse(url) else {
         return nil
     }
@@ -186,6 +207,7 @@ private final class MadgramControllerArguments {
     let openCompanion: () -> Void
     let openAgent: () -> Void
     let openCategory: (MadSettingsCategory) -> Void
+    let openGroup: (MadSettingsCategory, Int32) -> Void
     let openNotifications: () -> Void
     let openLegal: (String) -> Void
     let madAction: (MadAction) -> Void
@@ -204,6 +226,7 @@ private final class MadgramControllerArguments {
         openCompanion: @escaping () -> Void,
         openAgent: @escaping () -> Void,
         openCategory: @escaping (MadSettingsCategory) -> Void,
+        openGroup: @escaping (MadSettingsCategory, Int32) -> Void,
         openNotifications: @escaping () -> Void,
         openLegal: @escaping (String) -> Void,
         madAction: @escaping (MadAction) -> Void
@@ -222,6 +245,7 @@ private final class MadgramControllerArguments {
         self.openCompanion = openCompanion
         self.openAgent = openAgent
         self.openCategory = openCategory
+        self.openGroup = openGroup
         self.openNotifications = openNotifications
         self.openLegal = openLegal
     }
@@ -276,7 +300,14 @@ private enum MadgramSection: Int32 {
     case other
 }
 
+enum MadGroupTarget: Equatable {
+    case group(MadSettingsCategory, Int32)
+    case ghost
+    case action(MadAction)
+}
+
 private enum MadgramEntry: ItemListNodeEntry {
+    case madGroup(Int32, String, String, String, String, MadGroupTarget)
     case rootHeader(String)
     case rootItem(Int32, MadRootItem, String, String, String)
     case privacyHeader(String)
@@ -318,7 +349,7 @@ private enum MadgramEntry: ItemListNodeEntry {
         switch self {
         case let .madHeader(_, category, _), let .madToggle(_, category, _, _, _, _), let .madSub(_, category, _, _, _), let .madAction(_, category, _, _, _), let .madInfo(_, category, _):
             return category
-        case .rootHeader, .rootItem:
+        case .rootHeader, .rootItem, .madGroup:
             return nil
         case .hidePhoneInSettings, .hidePromotedPosts, .promotedKeywords, .hideSponsoredMessages, .contentInfo:
             return .hiding
@@ -350,6 +381,8 @@ private enum MadgramEntry: ItemListNodeEntry {
             return id / 100
         case .rootHeader, .rootItem:
             return MadgramSection.root.rawValue
+        case .madGroup:
+            return 90
         case .privacyHeader, .ghostMode, .hidePhoneInSettings, .privacyInfo:
             return MadgramSection.privacy.rawValue
         case .messagesHeader, .localMessageArchive, .messageFilters, .messagesInfo:
@@ -368,6 +401,7 @@ private enum MadgramEntry: ItemListNodeEntry {
         case let .madHeader(id, _, _), let .madToggle(id, _, _, _, _, _), let .madSub(id, _, _, _, _), let .madAction(id, _, _, _, _), let .madInfo(id, _, _):
             return id
         case .rootHeader: return 1000
+        case let .madGroup(index, _, _, _, _, _): return 5000 + index
         case let .rootItem(index, _, _, _, _): return 1001 + index
         case .privacyHeader: return 0
         case .ghostMode: return 1
@@ -411,6 +445,8 @@ private enum MadgramEntry: ItemListNodeEntry {
             return a == f && b == g && c == h && d == i && e == j
         case let (.madAction(a, b, c, d, e), .madAction(f, g, h, i, j)):
             return a == f && b == g && c == h && d == i && e == j
+        case let (.madGroup(a, b, c, d, e, f), .madGroup(g, h, i, j, k, l)):
+            return a == g && b == h && c == i && d == j && e == k && f == l
         case let (.rootHeader(lhsText), .rootHeader(rhsText)):
             return lhsText == rhsText
         case let (.rootItem(lhsIndex, lhsItem, lhsIcon, lhsTitle, lhsLabel), .rootItem(rhsIndex, rhsItem, rhsIcon, rhsTitle, rhsLabel)):
@@ -460,6 +496,7 @@ private enum MadgramEntry: ItemListNodeEntry {
 
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! MadgramControllerArguments
+        let tag = self.entryKey.flatMap { MadSettingsEntryTag(key: $0) }
         let switchItem: (String, String?, Bool, @escaping (Bool) -> Void) -> ListViewItem = { title, info, value, updated in
             var titleBadgeComponent: AnyComponent<Empty>?
             var titleBadgeAction: ((UIView) -> Void)?
@@ -478,7 +515,8 @@ private enum MadgramEntry: ItemListNodeEntry {
                 maximumNumberOfLines: 2,
                 sectionId: self.section,
                 style: .blocks,
-                updated: updated
+                updated: updated,
+                tag: tag
             )
         }
         switch self {
@@ -501,24 +539,26 @@ private enum MadgramEntry: ItemListNodeEntry {
                     current.subToggles[toggle.rawValue] = !value
                     return current
                 }
-            })
+            }, tag: tag)
         case let .madAction(_, _, title, label, action):
             return ItemListDisclosureItem(presentationData: presentationData, title: title, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.madAction(action)
+            }, tag: tag)
+        case let .madGroup(_, icon, title, subtitle, label, target):
+            return ItemListDisclosureItem(presentationData: presentationData, icon: madSettingsSymbolIcon(icon, color: presentationData.theme.list.itemPrimaryTextColor), title: title, label: label, additionalDetailLabel: subtitle.isEmpty ? nil : subtitle, sectionId: self.section, style: .blocks, action: {
+                switch target {
+                case let .group(category, key):
+                    arguments.openGroup(category, key)
+                case .ghost:
+                    arguments.openGhostMode()
+                case let .action(action):
+                    arguments.madAction(action)
+                }
             })
         case let .rootHeader(text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .rootItem(_, item, icon, title, label):
-            let color = presentationData.theme.list.itemPrimaryTextColor
-            let iconImage = (UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20.0, weight: .regular))?.withTintColor(color, renderingMode: .alwaysOriginal)).flatMap { symbol -> UIImage in
-                let side: CGFloat = 29.0
-                let box: CGFloat = 25.0
-                let scale = min(box / max(symbol.size.width, 1.0), box / max(symbol.size.height, 1.0), 1.0)
-                let drawSize = CGSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
-                return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-                    symbol.draw(in: CGRect(x: (side - drawSize.width) / 2.0, y: (side - drawSize.height) / 2.0, width: drawSize.width, height: drawSize.height))
-                }
-            }
+            let iconImage = madSettingsSymbolIcon(icon, color: presentationData.theme.list.itemPrimaryTextColor)
             return ItemListDisclosureItem(presentationData: presentationData, icon: iconImage, title: title, label: label, sectionId: self.section, style: .blocks, action: {
                 switch item {
                 case let .category(category):
@@ -538,9 +578,9 @@ private enum MadgramEntry: ItemListNodeEntry {
         case let .privacyInfo(text), let .messagesInfo(text), let .contentInfo(text), let .interfaceInfo(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .ghostMode(text, value):
-            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openGhostMode)
+            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openGhostMode, tag: tag)
         case let .companionSettings(text):
-            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: "", sectionId: self.section, style: .blocks, action: arguments.openCompanion)
+            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: "", sectionId: self.section, style: .blocks, action: arguments.openCompanion, tag: tag)
         case let .hidePhoneInSettings(text, info, value):
             return switchItem(text, info, value, { value in
                 arguments.updateInterfaceTuning { current in
@@ -550,9 +590,9 @@ private enum MadgramEntry: ItemListNodeEntry {
                 }
             })
         case let .localMessageArchive(text, value):
-            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openLocalMessageArchive)
+            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openLocalMessageArchive, tag: tag)
         case let .messageFilters(text, value):
-            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openMessageFilters)
+            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openMessageFilters, tag: tag)
         case let .classicDesign(text, value):
             return switchItem(text, nil, value, { value in
                 arguments.updateInterfaceTuning { current in
@@ -586,7 +626,7 @@ private enum MadgramEntry: ItemListNodeEntry {
                 }
             })
         case let .promotedKeywords(text, value):
-            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openPromotedKeywords)
+            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: value, sectionId: self.section, style: .blocks, action: arguments.openPromotedKeywords, tag: tag)
         case let .hideSponsoredMessages(text, info, value):
             return switchItem(text, info, value, { value in
                 arguments.updateContentFilter { current in
@@ -627,7 +667,7 @@ private enum MadgramEntry: ItemListNodeEntry {
                     current.showSecondsInMessages = !value
                     return current
                 }
-            })
+            }, tag: tag)
         case let .secondsInLastSeen(text, value):
             return ItemListCheckboxItem(presentationData: presentationData, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
                 arguments.updateInterfaceTuning { current in
@@ -635,9 +675,9 @@ private enum MadgramEntry: ItemListNodeEntry {
                     current.showSecondsInLastSeen = !value
                     return current
                 }
-            })
+            }, tag: tag)
         case let .interfaceTuning(text):
-            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: "", sectionId: self.section, style: .blocks, action: arguments.openInterfaceTuning)
+            return ItemListDisclosureItem(presentationData: presentationData, title: text, label: "", sectionId: self.section, style: .blocks, action: arguments.openInterfaceTuning, tag: tag)
         case let .powerSaving(text, info, value):
             return switchItem(text, info, value, arguments.setPowerSaving)
         case let .localPremium(text, info, value):
@@ -646,7 +686,179 @@ private enum MadgramEntry: ItemListNodeEntry {
     }
 }
 
+private extension MadgramEntry {
+    var groupKey: Int32 {
+        switch self {
+        case .hidePhoneInSettings:
+            return 2800
+        case let .madHeader(id, _, _), let .madToggle(id, _, _, _, _, _), let .madSub(id, _, _, _, _), let .madAction(id, _, _, _, _), let .madInfo(id, _, _):
+            return id < 1000 ? id / 100 : (id / 50) * 50
+        default:
+            return self.section
+        }
+    }
+
+    var entryKey: String? {
+        switch self {
+        case let .madToggle(_, _, _, _, _, keyPath):
+            return madToggleKeyNames[keyPath]
+        case let .madSub(_, _, _, _, toggle), let .spoilerSub(_, _, _, toggle):
+            return toggle.rawValue
+        case let .madAction(_, _, _, _, action):
+            return madActionKey(action)
+        case .ghostMode:
+            return "ghostMode"
+        case .hidePhoneInSettings:
+            return "hidePhoneInSettings"
+        case .localMessageArchive:
+            return "localMessageArchive"
+        case .messageFilters:
+            return "messageFilters"
+        case .hidePromotedPosts:
+            return "hidePromotedPosts"
+        case .promotedKeywords:
+            return "promotedKeywords"
+        case .hideSponsoredMessages:
+            return "hideSponsoredMessages"
+        case .revealTextSpoilers:
+            return "revealTextSpoilers"
+        case .revealMediaSpoilers:
+            return "revealMediaSpoilers"
+        case .classicDesign:
+            return "classicDesign"
+        case .showAppBadge:
+            return "showAppBadge"
+        case .timeSeconds:
+            return "timeSeconds"
+        case .secondsInMessages:
+            return "secondsInMessages"
+        case .secondsInLastSeen:
+            return "secondsInLastSeen"
+        case .chatCompanion:
+            return "chatCompanion"
+        case .companionSettings:
+            return "companionSettings"
+        case .interfaceTuning:
+            return "interfaceTuning"
+        case .powerSaving:
+            return "powerSaving"
+        case .localPremium:
+            return "localPremium"
+        default:
+            return nil
+        }
+    }
+
+    var switchValue: Bool? {
+        switch self {
+        case let .madToggle(_, _, _, _, value, _):
+            return value
+        case let .hidePhoneInSettings(_, _, value), let .hidePromotedPosts(_, _, value), let .hideSponsoredMessages(_, _, value), let .revealMediaSpoilers(_, _, value), let .showAppBadge(_, _, value), let .timeSeconds(_, _, value), let .chatCompanion(_, _, value), let .powerSaving(_, _, value), let .localPremium(_, _, value):
+            return value
+        case let .revealTextSpoilers(_, value), let .classicDesign(_, value):
+            return value
+        default:
+            return nil
+        }
+    }
+
+    var isGroupContent: Bool {
+        switch self {
+        case .madHeader, .madInfo, .privacyInfo, .messagesInfo, .contentInfo, .interfaceInfo, .privacyHeader, .messagesHeader, .contentHeader, .interfaceHeader, .otherHeader:
+            return false
+        default:
+            return true
+        }
+    }
+}
+
+private func madGroupEntries(_ entries: [MadgramEntry], category: MadSettingsCategory, languageCode: String) -> [MadgramEntry] {
+    var keys: [Int32] = []
+    var byKey: [Int32: [MadgramEntry]] = [:]
+    for entry in entries where entry.category == category {
+        let key = entry.groupKey
+        if byKey[key] == nil {
+            keys.append(key)
+            byKey[key] = []
+        }
+        byKey[key]?.append(entry)
+    }
+    let ordered = madSettingsGroups.filter { $0.category == category && keys.contains($0.key) }.map { $0.key } + keys.filter { key in !madSettingsGroups.contains(where: { $0.category == category && $0.key == key }) }
+    var result: [MadgramEntry] = []
+    for key in ordered {
+        guard let groupEntries = byKey[key] else {
+            continue
+        }
+        let content = groupEntries.filter { $0.isGroupContent }
+        guard !content.isEmpty else {
+            continue
+        }
+        let info = madSettingsGroup(category: category, key: key)
+        var title = info?.title(languageCode: languageCode) ?? ""
+        if title.isEmpty, let header = groupEntries.first(where: { if case .madHeader = $0 { return true } else { return false } }), case let .madHeader(_, _, text) = header {
+            title = text.capitalized
+        }
+        let icon = info?.icon ?? "gearshape"
+        let switches = content.compactMap { $0.switchValue }
+        let subtitle = switches.isEmpty ? "" : madSettingsEnabledCount(switches.filter { $0 }.count, of: switches.count, languageCode: languageCode)
+        var target = MadGroupTarget.group(category, key)
+        var label = ""
+        if content.count == 1 {
+            switch content[0] {
+            case let .ghostMode(_, value):
+                target = .ghost
+                label = value
+            case let .madAction(_, _, _, value, action):
+                target = .action(action)
+                label = value
+            default:
+                break
+            }
+        }
+        result.append(.madGroup(Int32(result.count), icon, title, subtitle, label, target))
+    }
+    return result
+}
+
+private func madSettingsCanonicalKey(_ key: String, strings: LocalFeatureStrings) -> String {
+    let lowered = key.lowercased()
+    for name in madToggleKeyNames.values where name.lowercased() == lowered {
+        return name
+    }
+    for toggle in MadSubToggle.allCases where toggle.rawValue.lowercased() == lowered {
+        return toggle.rawValue
+    }
+    return madSettingsAllEntries(strings: strings).compactMap { $0.entryKey }.first(where: { $0.lowercased() == lowered }) ?? key
+}
+
+private func madSettingsAllEntries(strings: LocalFeatureStrings) -> [MadgramEntry] {
+    var settings = InterfaceTuningSettings.defaultSettings
+    var contentFilter = ChatContentFilterSettings.defaultSettings
+    contentFilter.revealTextSpoilers = true
+    contentFilter.revealMediaSpoilers = true
+    settings.showSecondsInMessages = true
+    settings.webSocketConnection = true
+    for (keyPath, _) in madToggleKeyNames {
+        settings[keyPath: keyPath] = true
+    }
+    return madCategoryEntries(strings: strings, ghostModeEnabled: false, localPremiumEnabled: false, isPowerSavingEnabled: false, isLocalMessageArchiveEnabled: false, hiddenSenderCount: 0, interfaceTuningSettings: settings, contentFilterSettings: contentFilter, aliasesCount: 0, lockedCount: 0, presenceCount: 0)
+}
+
+private func madSettingsLocate(key: String, strings: LocalFeatureStrings) -> (MadSettingsCategory, Int32)? {
+    let key = key.lowercased()
+    for entry in madSettingsAllEntries(strings: strings) {
+        if let entryKey = entry.entryKey, entryKey.lowercased() == key, let category = entry.category {
+            return (category, entry.groupKey)
+        }
+    }
+    return nil
+}
+
 public func madgramSettingsController(context: AccountContext, category: MadSettingsCategory? = nil) -> ViewController {
+    return madgramSettingsController(context: context, category: category, group: nil, focusKey: nil)
+}
+
+func madgramSettingsController(context: AccountContext, category: MadSettingsCategory?, group: Int32?, focusKey: String?) -> ViewController {
     var presentTooltip: ((String, UIView) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
     var presentControllerImpl: ((ViewController) -> Void)?
@@ -757,6 +969,9 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
         },
         openCategory: { category in
             pushControllerImpl?(madgramSettingsController(context: context, category: category))
+        },
+        openGroup: { category, key in
+            pushControllerImpl?(madgramSettingsController(context: context, category: category, group: key, focusKey: nil))
         },
         openNotifications: {
             pushControllerImpl?(notificationsAndSoundsController(context: context, exceptionsList: nil, focusOnItemTag: nil))
@@ -912,8 +1127,17 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
         var entries = madCategoryEntries(strings: strings, ghostModeEnabled: ghostModeSettings.isEnabled, localPremiumEnabled: localPremiumSettings.isEnabled, isPowerSavingEnabled: isPowerSavingEnabled, isLocalMessageArchiveEnabled: isLocalMessageArchiveEnabled, hiddenSenderCount: hiddenSenderCount, interfaceTuningSettings: interfaceTuningSettings, contentFilterSettings: contentFilterSettings, aliasesCount: peerAliases.count, lockedCount: lockedChats.count, presenceCount: presenceWatched.count)
         let extras = strings.extras
         let title: String
-        if let category {
-            entries = entries.filter { $0.category == category && !$0.isHeader }
+        let languageCode = presentationData.strings.baseLanguageCode
+        if let category, let group {
+            entries = entries.filter { $0.category == category && !$0.isHeader && $0.groupKey == group }.filter { entry in
+                if case .madHeader = entry {
+                    return false
+                }
+                return true
+            }
+            title = madSettingsGroup(category: category, key: group)?.title(languageCode: languageCode) ?? madCategoryTitle(category, strings: extras, more: strings.more)
+        } else if let category {
+            entries = madGroupEntries(entries.filter { !$0.isHeader }, category: category, languageCode: languageCode)
             title = madCategoryTitle(category, strings: extras, more: strings.more)
         } else {
             let agentSettings = AgentSettingsStore.shared.current
@@ -952,7 +1176,8 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
                 ItemListNodeState(
                     presentationData: ItemListPresentationData(presentationData),
                     entries: entries,
-                    style: .blocks
+                    style: .blocks,
+                    ensureVisibleItemTag: focusKey.flatMap { MadSettingsEntryTag(key: $0) }
                 ),
                 arguments
             )
@@ -960,6 +1185,21 @@ public func madgramSettingsController(context: AccountContext, category: MadSett
     }
 
     let controller = ItemListController(context: context, state: signal)
+    if let focusKey {
+        let focusTag = MadSettingsEntryTag(key: focusKey)
+        var didFocus = false
+        controller.afterTransactionCompleted = { [weak controller] in
+            guard !didFocus, let controller else {
+                return
+            }
+            controller.forEachItemNode { itemNode in
+                if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusTag) {
+                    didFocus = true
+                    itemNode.displayHighlight()
+                }
+            }
+        }
+    }
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
     }
@@ -1047,6 +1287,8 @@ struct MadSettingsSearchRow {
     let category: MadSettingsCategory
     let title: String
     let info: String?
+    let group: Int32
+    let key: String?
 }
 
 func madSettingsSearchRows(strings: LocalFeatureStrings) -> [MadSettingsSearchRow] {
@@ -1087,7 +1329,7 @@ func madSettingsSearchRows(strings: LocalFeatureStrings) -> [MadSettingsSearchRo
             text = nil
         }
         if case let (title, info)? = text, !title.isEmpty {
-            rows.append(MadSettingsSearchRow(category: category, title: title, info: info))
+            rows.append(MadSettingsSearchRow(category: category, title: title, info: info, group: entry.groupKey, key: entry.entryKey))
         }
     }
     return rows

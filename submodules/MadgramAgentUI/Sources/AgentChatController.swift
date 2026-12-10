@@ -436,6 +436,7 @@ final class AgentChatController: ViewController, UITableViewDataSource, UITableV
     private let autoReplyStopButton = UIButton(type: .system)
 
     private var rows: [AgentRow] = []
+    private var rowHeights: [String: CGFloat] = [:]
     private var validLayout: (ContainerViewLayout, CGFloat)?
     private var updateScheduled = false
     private var lastUpdate: CFTimeInterval = 0
@@ -555,6 +556,14 @@ final class AgentChatController: ViewController, UITableViewDataSource, UITableV
         self.tableView.separatorStyle = .none
         self.tableView.backgroundColor = .clear
         self.tableView.keyboardDismissMode = .interactive
+        self.tableView.alwaysBounceVertical = true
+        let dismissTap = UITapGestureRecognizer(target: self, action: #selector(self.dismissKeyboardTap))
+        dismissTap.cancelsTouchesInView = false
+        self.tableView.addGestureRecognizer(dismissTap)
+        let emptyDismissTap = UITapGestureRecognizer(target: self, action: #selector(self.dismissKeyboardTap))
+        self.emptyView.addGestureRecognizer(emptyDismissTap)
+        let emptyDismissPan = UIPanGestureRecognizer(target: self, action: #selector(self.dismissKeyboardPan(_:)))
+        self.emptyView.addGestureRecognizer(emptyDismissPan)
         self.tableView.estimatedRowHeight = 60.0
         self.tableView.rowHeight = UITableView.automaticDimension
         self.tableView.contentInsetAdjustmentBehavior = .never
@@ -837,6 +846,35 @@ final class AgentChatController: ViewController, UITableViewDataSource, UITableV
         }
     }
 
+    @objc private func dismissKeyboardTap() {
+        if self.textView.isFirstResponder {
+            self.view.endEditing(true)
+        }
+    }
+
+    @objc private func dismissKeyboardPan(_ recognizer: UIPanGestureRecognizer) {
+        if recognizer.state == .changed, recognizer.translation(in: self.emptyView).y > 12.0, self.textView.isFirstResponder {
+            self.view.endEditing(true)
+        }
+    }
+
+    private var isUserScrolling: Bool {
+        return self.tableView.isTracking || self.tableView.isDragging || self.tableView.isDecelerating
+    }
+
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if indexPath.row < self.rows.count {
+            self.rowHeights[self.rows[indexPath.row].identity] = cell.bounds.height
+        }
+    }
+
+    func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        if indexPath.row < self.rows.count, let height = self.rowHeights[self.rows[indexPath.row].identity] {
+            return height
+        }
+        return 60.0
+    }
+
     private var isNearBottom: Bool {
         let offset = self.tableView.contentOffset.y
         let maxOffset = self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.contentInset.bottom
@@ -849,7 +887,7 @@ final class AgentChatController: ViewController, UITableViewDataSource, UITableV
             return
         }
         let newRows = self.computeRows()
-        let wasNearBottom = self.isNearBottom || forceReload
+        let wasNearBottom = forceReload || (self.isNearBottom && !self.isUserScrolling)
         let oldRows = self.rows
         self.rows = newRows
         if !forceReload && oldRows.count == newRows.count && zip(oldRows, newRows).allSatisfy({ $0.identity == $1.identity }) {
@@ -1224,7 +1262,7 @@ final class AgentChatController: ViewController, UITableViewDataSource, UITableV
         let panelHeight = fieldHeight + 16.0 + bottomInset
 
         let panelFrame = CGRect(x: 0.0, y: size.height - panelHeight, width: size.width, height: panelHeight)
-        let wasNearBottom = self.isNearBottom
+        let wasNearBottom = self.isNearBottom && !self.isUserScrolling
         transition.updateFrame(view: self.inputPanel, frame: panelFrame)
         self.inputSeparator.frame = CGRect(x: 0.0, y: 0.0, width: size.width, height: UIScreenPixel)
         let fieldFrame = CGRect(x: sideInset + 12.0 + 40.0, y: 8.0, width: fieldWidth, height: fieldHeight)

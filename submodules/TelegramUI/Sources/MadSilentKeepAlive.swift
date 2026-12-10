@@ -8,7 +8,7 @@ final class MadSilentKeepAlive {
         var shouldRun = false
 
         var isEngineRunning: Bool {
-            return self.engine?.isRunning == true
+            return self.engine?.isRunning == true && self.player?.isPlaying == true
         }
 
         func startEngine() {
@@ -55,6 +55,7 @@ final class MadSilentKeepAlive {
     private let queue = DispatchQueue(label: "MadSilentKeepAlive", qos: .utility)
     private let audioState = AudioState()
     private var observers: [NSObjectProtocol] = []
+    private var watchdog: DispatchSourceTimer?
     private var shouldRun = false
     private var engineIsRunning = false
     var onChange: (() -> Void)?
@@ -87,6 +88,7 @@ final class MadSilentKeepAlive {
     }
 
     deinit {
+        self.watchdog?.cancel()
         for observer in self.observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -109,6 +111,7 @@ final class MadSilentKeepAlive {
             audioState.startEngine()
             self?.reportEngineState(audioState.isEngineRunning)
         }
+        self.startWatchdog()
     }
 
     func stop() {
@@ -118,12 +121,33 @@ final class MadSilentKeepAlive {
         }
         self.shouldRun = false
         self.engineIsRunning = false
+        self.watchdog?.cancel()
+        self.watchdog = nil
         let audioState = self.audioState
         self.queue.async {
             audioState.shouldRun = false
             audioState.stopEngine()
             try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         }
+    }
+
+    private func startWatchdog() {
+        self.watchdog?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: self.queue)
+        timer.schedule(deadline: .now() + 3.0, repeating: 3.0, leeway: .milliseconds(500))
+        let audioState = self.audioState
+        timer.setEventHandler { [weak self] in
+            guard audioState.shouldRun else {
+                return
+            }
+            if !audioState.isEngineRunning {
+                audioState.stopEngine()
+                audioState.startEngine()
+            }
+            self?.reportEngineState(audioState.isEngineRunning)
+        }
+        self.watchdog = timer
+        timer.resume()
     }
 
     private func handleInterruptionBegan() {

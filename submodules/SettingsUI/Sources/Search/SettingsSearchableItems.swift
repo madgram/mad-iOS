@@ -4541,8 +4541,13 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
     let extras = local.extras
     let root = local.madgram.title
     var items: [SettingsSearchableItem] = []
+    let searchRows = madSettingsSearchRows(strings: local)
+    var searchRowByTitle: [String: MadSettingsSearchRow] = [:]
+    for row in searchRows where searchRowByTitle[row.title] == nil {
+        searchRowByTitle[row.title] = row
+    }
     func add(_ id: String, _ title: String, _ category: MadSettingsCategory?, _ alternate: [String] = [], details: [String] = []) {
-        let breadcrumbs: [String]
+        var breadcrumbs: [String]
         switch category {
         case .interface:
             breadcrumbs = [root, extras.categoryInterface]
@@ -4559,8 +4564,19 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
         case .none:
             breadcrumbs = []
         }
+        var located: MadSettingsSearchRow?
+        if let category, let row = searchRowByTitle[title], row.category == category {
+            located = row
+            if let group = madSettingsGroup(category: category, key: row.group) {
+                breadcrumbs.append(group.title(languageCode: strings.baseLanguageCode))
+            }
+        }
         items.append(SettingsSearchableItem(id: "mad/" + id, title: title, alternate: alternate, icon: .madgram, breadcrumbs: breadcrumbs, details: details, present: { context, _, present in
-            present(.push, madgramSettingsController(context: context, category: category))
+            if let located {
+                present(.push, madgramSettingsController(context: context, category: located.category, group: located.group, focusKey: located.key))
+            } else {
+                present(.push, madgramSettingsController(context: context, category: category))
+            }
         }))
     }
     add("root", root, nil, ["mad", "madgram"])
@@ -4621,7 +4637,7 @@ func madgramSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
     push("reactions-notifications", more.reactionNotificationTitle, [], ["реакции", "reactions", "уведомления"], { reactionNotificationSettingsController(context: $0) })
     items.append(contentsOf: madPackSearchableItems(context: context))
 
-    let rows = madSettingsSearchRows(strings: local)
+    let rows = searchRows
     var infoByTitle: [String: String] = [:]
     for row in rows {
         if let info = row.info, !info.isEmpty, infoByTitle[row.title] == nil {

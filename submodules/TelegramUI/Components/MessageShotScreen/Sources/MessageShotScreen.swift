@@ -272,7 +272,7 @@ private final class MessageShotScreenNode: ASDisplayNode {
 
     private func displayMessage(_ message: EngineMessage) -> EngineMessage {
         let rawMessage = message._asMessage()
-        var attributes = rawMessage.attributes
+        var attributes = rawMessage.attributes.filter { !($0 is ReplyThreadMessageAttribute) }
         if !self.options.showReactions {
             attributes = attributes.filter { !($0 is ReactionsMessageAttribute) }
         }

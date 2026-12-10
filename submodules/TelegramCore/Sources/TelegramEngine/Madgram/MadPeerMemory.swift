@@ -207,6 +207,22 @@ public final class MadPeerMemory {
         return message.attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute })
     }
 
+    private static func isOutsideChat(_ peer: Peer?) -> Bool {
+        if let channel = peer as? TelegramChannel, !channel.isMonoForum {
+            if case .member = channel.participationStatus {
+                return false
+            }
+            return true
+        }
+        if let group = peer as? TelegramGroup {
+            if case .Member = group.membership {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
     func observeDeletion(transaction: Transaction, accountPeerId: PeerId, ids: [MessageId]) {
         guard MadCoreFlags.notifyDeletions, !ids.isEmpty else {
             return
@@ -218,7 +234,7 @@ public final class MadPeerMemory {
         let messages = allMessages.filter { message in
             return !MadPeerMemory.isOwnOrAutomatic(message, accountPeerId: accountPeerId) && !message.media.contains(where: { $0 is TelegramMediaAction })
         }
-        guard let first = messages.first else {
+        guard let first = messages.first, !MadPeerMemory.isOutsideChat(transaction.getPeer(first.id.peerId)) else {
             return
         }
         let chatTitle = MadPeerMemory.title(transaction.getPeer(first.id.peerId))
@@ -227,7 +243,7 @@ public final class MadPeerMemory {
     }
 
     func observeEdit(previous: Message?, accountPeerId: PeerId, updatedText: String) {
-        guard MadCoreFlags.notifyEdits, let previous, !MadPeerMemory.isOwnOrAutomatic(previous, accountPeerId: accountPeerId), !previous.text.isEmpty, previous.text != updatedText else {
+        guard MadCoreFlags.notifyEdits, let previous, !MadPeerMemory.isOwnOrAutomatic(previous, accountPeerId: accountPeerId), !MadPeerMemory.isOutsideChat(previous.peers[previous.id.peerId]), !previous.text.isEmpty, previous.text != updatedText else {
             return
         }
         let chatTitle = MadPeerMemory.title(previous.peers[previous.id.peerId])

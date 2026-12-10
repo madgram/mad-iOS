@@ -423,8 +423,6 @@ public final class SharedWakeupManager {
     private var localNotificationsEnabled = false
     private let madKeepAlive = MadSilentKeepAlive()
     private var madTransactionsEnabled = true
-    private var madAudioGuardTask: UIBackgroundTaskIdentifier?
-    private var madAudioGuardExpired = false
     private var localNotificationsDisposable: Disposable?
     private var localNotificationTask: (UIBackgroundTaskIdentifier, SwiftSignalKit.Timer)?
     private var hasActiveAudioSession: Bool = false
@@ -542,7 +540,6 @@ public final class SharedWakeupManager {
             strongSelf.inForeground = value
             strongSelf.updateLocalNotificationTask()
             if value {
-                strongSelf.madAudioGuardExpired = false
                 strongSelf.activeExplicitExtensionTimer?.invalidate()
                 strongSelf.activeExplicitExtensionTimer = nil
                 if let activeExplicitExtensionTask = strongSelf.activeExplicitExtensionTask {
@@ -558,9 +555,6 @@ public final class SharedWakeupManager {
         self.madKeepAlive.onChange = { [weak self] in
             guard let self else {
                 return
-            }
-            if self.madKeepAlive.isRunning && self.madAudioGuardTask == nil {
-                self.madAudioGuardExpired = false
             }
             self.checkTasks()
         }
@@ -1210,17 +1204,11 @@ public final class SharedWakeupManager {
     private func updateAccounts(hasTasks: Bool, endTaskAfterTransactionsComplete: UIBackgroundTaskIdentifier?) {
         let hasBackgroundLocationTask = self.accountsAndTasks.contains(where: { $0.2.backgroundLocation })
         
-        let keptByAudio = !self.madAudioGuardExpired && (self.hasActiveAudioSession || self.madKeepAlive.isRunning)
+        let keptByAudio = self.hasActiveAudioSession || self.madKeepAlive.isRunning
         let keptByTasks = self.inForeground || self.isInBackgroundExtension || self.localNotificationTask != nil || self.messageUploadTask.isRunning || self.storyUploadTask.isRunning || self.pendingUploadStopWrites != 0 || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil
         if keptByTasks || keptByAudio {
             Logger.shared.log("Wakeup", "enableBeginTransactions: true (active)")
             self.madTransactionsEnabled = true
-            if !self.inForeground && keptByAudio {
-                self.beginMadAudioGuardTask()
-            } else if let guardTask = self.madAudioGuardTask {
-                self.madAudioGuardTask = nil
-                self.endBackgroundTask(guardTask)
-            }
             
             for (account, primary, tasks) in self.accountsAndTasks {
                 account.postbox.setCanBeginTransactions(true)
@@ -1247,11 +1235,6 @@ public final class SharedWakeupManager {
             Logger.shared.log("Wakeup", "enableBeginTransactions: \(enableBeginTransactions)")
             
             var endTaskAfterTransactionsComplete = endTaskAfterTransactionsComplete
-            let guardTask = self.madAudioGuardTask
-            self.madAudioGuardTask = nil
-            if endTaskAfterTransactionsComplete == nil, let guardTask {
-                endTaskAfterTransactionsComplete = guardTask
-            }
             if endTaskAfterTransactionsComplete == nil, !enableBeginTransactions, self.madTransactionsEnabled {
                 let drainTask = MadTransactionsDrainTask()
                 drainTask.id = self.beginBackgroundTask("transactions-drain", { [weak self, drainTask] in
@@ -1292,9 +1275,6 @@ public final class SharedWakeupManager {
                         if let endTaskAfterTransactionsComplete {
                             self.endBackgroundTask(endTaskAfterTransactionsComplete)
                         }
-                        if let guardTask, guardTask != endTaskAfterTransactionsComplete {
-                            self.endBackgroundTask(guardTask)
-                        }
                     }
                 }
             }
@@ -1312,24 +1292,6 @@ public final class SharedWakeupManager {
             
             checkCompletionState(nil)
         }
-    }
-}
-
-extension SharedWakeupManager {
-    fileprivate func beginMadAudioGuardTask() {
-        if self.madAudioGuardTask != nil {
-            return
-        }
-        guard let task = self.beginBackgroundTask("audio-transactions-guard", { [weak self] in
-            guard let self, self.madAudioGuardTask != nil else {
-                return
-            }
-            self.madAudioGuardExpired = true
-            self.checkTasks()
-        }), task != .invalid else {
-            return
-        }
-        self.madAudioGuardTask = task
     }
 }
 
